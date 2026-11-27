@@ -284,9 +284,17 @@ export async function saveLead(leadData: Omit<Lead, 'id' | 'created_at'>): Promi
 
   if (isSupabaseConfigured() && supabase) {
     try {
-      const { data, error } = await supabase.from('leads').insert([newLead]).select().single();
-      if (!error && data) {
-        return data as Lead;
+      // Para usuários públicos/anônimos, não encadear .select() no insert
+      // pois a tabela 'leads' tem RLS protegida (apenas admins podem dar SELECT).
+      const { error } = await supabase.from('leads').insert([newLead]);
+      if (!error) {
+        // Salva também no cache local para visualização instantânea
+        try {
+          const existingStr = localStorage.getItem(STORAGE_KEYS.LEADS);
+          const leads: Lead[] = existingStr ? JSON.parse(existingStr) : getInitialLeads();
+          localStorage.setItem(STORAGE_KEYS.LEADS, JSON.stringify([newLead, ...leads]));
+        } catch (_) {}
+        return newLead;
       }
       console.warn('Erro ao salvar no Supabase, usando fallback local:', error);
     } catch (err) {

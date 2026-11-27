@@ -183,29 +183,10 @@ export async function detectLocationByGps(): Promise<DetectedLocation> {
 }
 
 /**
- * Detect user location using IP geolocation (fast, requires no permissions)
+ * Detect user location using IP geolocation (fast, requires no permissions, without 404 proxy calls)
  */
 export async function detectLocationByIp(): Promise<DetectedLocation> {
-  // First attempt backend proxy endpoint
-  try {
-    const res = await fetch('/api/detect-location');
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.stateUf) {
-        return {
-          city: data.city || 'São Paulo',
-          state: data.stateUf || 'SP',
-          stateName: data.stateName,
-          method: 'ip',
-          accuracy: 'approximate',
-        };
-      }
-    }
-  } catch (e) {
-    // continue to client fallbacks
-  }
-
-  // Client-side fallback to free IP APIs
+  // Client-side fallback to free HTTPS IP APIs (no 404 error)
   try {
     const res = await fetch('https://ipapi.co/json/');
     if (res.ok) {
