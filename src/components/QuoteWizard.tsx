@@ -1039,14 +1039,11 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 min-h-[42px]"
                       >
                         <option value="all">Todas as Operadoras</option>
-                        <option value="bradesco">Bradesco Saúde</option>
                         <option value="amil">Amil Saúde</option>
+                        <option value="bradesco">Bradesco Saúde</option>
                         <option value="sulamerica">SulAmérica Saúde</option>
-                        <option value="gndi">NotreDame Intermédica (GNDI)</option>
-                        <option value="unimed">Unimed</option>
-                        <option value="portoseguro">Porto Seguro Saúde</option>
-                        <option value="alice">Alice</option>
-                        <option value="hapvida">Hapvida</option>
+                        <option value="portoseguro">Porto Saúde</option>
+                        <option value="assim">Assim Saúde</option>
                       </select>
                     </div>
 

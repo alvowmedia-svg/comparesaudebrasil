@@ -480,6 +480,40 @@ export const HEALTH_PLANS_DATABASE: HealthPlanDefinition[] = [
     travelInsurance: false,
     regions: ['BA', 'PE', 'CE', 'PA', 'AM', 'RN', 'PB', 'AL', 'SE', 'PI', 'MA', 'MG', 'SP', 'GO'],
   },
+
+  // --- ASSIM SAÚDE ---
+  {
+    id: 'assim-saude-max',
+    name: 'Assim Saúde Clássico / Max',
+    operatorId: 'assim',
+    operatorName: 'Assim Saúde',
+    operatorColor: '#0B4A8E',
+    ansRegister: '309311',
+    ansScore: 0.88,
+    availableContracts: ['individual', 'empresarial', 'adesao'],
+    availableAccommodations: ['enfermaria', 'apartamento'],
+    availableCopay: ['com_coparticipacao', 'sem_coparticipacao'],
+    coverageArea: 'regional',
+    tier: 'economico',
+    baseIndex0to18: 165,
+    reimbursementConsultation: 90,
+    hospitals: [
+      'Hospital Memorial Fuad Chidid',
+      'Hospital de Clínicas de Jacarepaguá',
+      'Hospital Daniel Lipp',
+      'Hospital Casa de Portugal',
+      'Hospital Prontobaby',
+    ],
+    highlights: [
+      'Maior rede própria da América Latina de consultórios e centros médicos',
+      'Rede D\'Or e hospitais credenciados estratégicos',
+      'Excelente relação custo-benefício para contratação individual e familiar',
+      'Planos odontológicos inclusos ou com tarifas promocionais',
+    ],
+    telemedicine: true,
+    travelInsurance: false,
+    regions: ['RJ', 'SP'],
+  },
 ];
 
 export const BRAZILIAN_STATES = [

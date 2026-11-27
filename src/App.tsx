@@ -13,6 +13,7 @@ import { fetchBlogPosts, fetchBlogPostBySlug } from './services/supabase';
 // Main App Components
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
+import { PartnerOperatorsBar } from './components/PartnerOperatorsBar';
 import { LocationDetectorBar } from './components/LocationDetectorBar';
 import { QuoteWizard } from './components/QuoteWizard';
 import { PlanCard } from './components/PlanCard';
@@ -268,10 +269,9 @@ export default function App() {
 
   return (
     <div className="w-full max-w-full overflow-x-clip overflow-y-auto min-h-screen relative bg-slate-50 text-slate-900 flex flex-col font-sans">
-      {/* 3-Zone Clean Header */}
+      {/* Clean Header */}
       <Header
         onStartQuote={() => scrollTo('simulador')}
-        onOpenAdvisor={() => setIsAdvisorOpen(true)}
         activeSection="simulador"
         currentView={currentView}
         onNavigateView={navigateToView}
@@ -308,6 +308,14 @@ export default function App() {
           <HeroSection
             onStartSimulation={() => scrollTo('simulador')}
             onExploreHospitals={() => scrollTo('hospitais')}
+          />
+
+          {/* Faixa Oficial de Operadoras Parceiras (5 Marcas Exclusivas) */}
+          <PartnerOperatorsBar
+            onSelectOperator={(opId) => {
+              setQuoteInput((prev) => ({ ...prev, operatorFilter: opId }));
+              scrollTo('comparador');
+            }}
           />
 
           {/* Main Container */}
@@ -614,14 +622,6 @@ export default function App() {
         >
           <BookOpen className="w-4 h-4 text-slate-500" />
           <span className="text-[10px] font-semibold tracking-tight">Blog</span>
-        </button>
-
-        <button
-          onClick={() => setIsAdvisorOpen(true)}
-          className="flex-1 flex flex-col items-center justify-center gap-1 text-teal-700 hover:text-teal-800 active:text-teal-900 transition-colors min-h-[44px] min-w-[44px] py-1"
-        >
-          <Sparkles className="w-4 h-4 text-teal-600" />
-          <span className="text-[10px] font-semibold tracking-tight">Consultor IA</span>
         </button>
       </nav>
     </div>

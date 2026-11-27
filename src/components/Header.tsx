@@ -1,9 +1,9 @@
 import React from 'react';
-import { Activity, Sparkles, BookOpen, Lock } from 'lucide-react';
+import { Activity, BookOpen, Lock } from 'lucide-react';
 
 interface HeaderProps {
   onStartQuote?: () => void;
-  onOpenAdvisor: () => void;
+  onOpenAdvisor?: () => void;
   activeSection: string;
   currentView?: 'home' | 'blog' | 'blog-post' | 'admin';
   onNavigateView?: (view: 'home' | 'blog' | 'admin') => void;
@@ -120,17 +120,8 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </nav>
 
-          {/* Actions: Compact Consultor IA & Discreet Admin Lock */}
+          {/* Actions: Discreet Admin Lock */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              onClick={onOpenAdvisor}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition-colors whitespace-nowrap border border-teal-200 h-9 sm:h-10 active:scale-[0.98]"
-              title="Abrir Consultor de Saúde com IA"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-              <span>Consultor IA</span>
-            </button>
-
             <button
               onClick={handleAdminClick}
               title="Acesso Administrativo"

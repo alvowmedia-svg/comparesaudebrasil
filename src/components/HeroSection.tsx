@@ -85,7 +85,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   <span className="text-teal-400 font-mono text-[10px] sm:text-[11px]">IDSS Médio 0.93</span>
                 </div>
                 <p className="text-slate-400 text-[10px] sm:text-[11px] leading-relaxed line-clamp-2 sm:line-clamp-none text-pretty">
-                  Bradesco Saúde, Amil, SulAmérica, GNDI Notredame, Unimed, Porto Seguro, Alice e Hapvida.
+                  Amil, Bradesco Saúde, SulAmérica, Porto Saúde e Assim Saúde.
                 </p>
               </div>
             </div>
