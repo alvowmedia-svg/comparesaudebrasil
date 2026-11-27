@@ -1,40 +1,52 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
-  Users,
   Building2,
   User,
+  Users,
+  Check,
+  ArrowRight,
+  ArrowLeft,
+  Shield,
+  MapPin,
+  Search,
+  MessageSquare,
+  Sparkles,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Plus,
   Minus,
   Trash2,
-  Sliders,
-  Shield,
-  MapPin,
-  Sparkles,
-  Info,
-  Building,
   Crosshair,
   Loader2,
-  CheckCircle2,
-  Search,
-  ArrowRight,
-  ArrowLeft,
-  Edit3,
+  Hospital,
+  Heart,
+  DollarSign,
+  Award,
+  Clock,
+  Layers,
+  Send,
   HelpCircle,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import {
   AccommodationType,
   Beneficiary,
+  CalculatedPlanQuote,
   ContractType,
   CopayType,
   CoverageArea,
   DetectedLocation,
   QuoteInput,
 } from '../types/healthPlan';
-import { BRAZILIAN_STATES, REFERENCE_HOSPITALS } from '../data/healthPlans';
-import { getAnsAgeBracket, getAnsAgeBracketLabel, ANS_BRACKET_FACTORS } from '../utils/pricingEngine';
+import { BRAZILIAN_STATES, HEALTH_PLANS_DATABASE, REFERENCE_HOSPITALS } from '../data/healthPlans';
+import {
+  calculateSinglePlanQuote,
+  getAnsAgeBracket,
+  getAnsAgeBracketLabel,
+  ANS_BRACKET_FACTORS,
+} from '../utils/pricingEngine';
 import { detectLocationByGps } from '../utils/locationService';
+import { saveLead, fetchHealthPlans, fetchNetworkUnits } from '../services/supabase';
 
 export const COMMON_RELATIONSHIPS = [
   'Titular',
@@ -55,7 +67,6 @@ interface RelationshipFieldProps {
 }
 
 const RelationshipField: React.FC<RelationshipFieldProps> = ({ id, value, onChange }) => {
-  // Normalize legacy values
   const normalizedValue = useMemo(() => {
     if (!value) return 'Titular';
     if (value === 'titular') return 'Titular';
@@ -73,19 +84,15 @@ const RelationshipField: React.FC<RelationshipFieldProps> = ({ id, value, onChan
     <div>
       <div className="flex items-center justify-between mb-1">
         <label className="text-[10px] font-semibold text-slate-500 uppercase block">
-          Parentesco / Vínculo
+          Parentesco
         </label>
         <button
           type="button"
           onClick={() => setIsCustomMode(!isCustomMode)}
           className="text-[10px] font-medium text-teal-700 hover:text-teal-900 transition-colors flex items-center gap-0.5"
-          title={isCustomMode ? 'Voltar para sugestões rápidas' : 'Digitar vínculo personalizado'}
+          title={isCustomMode ? 'Voltar para sugestões' : 'Digitar vínculo personalizado'}
         >
-          {isCustomMode ? (
-            <span>Sugestões</span>
-          ) : (
-            <span>Personalizar ✏️</span>
-          )}
+          {isCustomMode ? <span>Sugestões</span> : <span>Personalizar ✏️</span>}
         </button>
       </div>
 
@@ -122,17 +129,19 @@ const RelationshipField: React.FC<RelationshipFieldProps> = ({ id, value, onChan
               {rel}
             </option>
           ))}
-          <option value="custom_entry">✏️ Outro vínculo (digitar livremente...)</option>
+          <option value="custom_entry">✏️ Outro (digitar livremente...)</option>
         </select>
       )}
     </div>
   );
 };
 
+export type WizardPriority = 'menor_preco' | 'conforto' | 'sem_copart' | 'nacional';
+
 interface QuoteWizardProps {
   currentInput: QuoteInput;
   onUpdateInput: (newInput: QuoteInput) => void;
-  onSimulate: () => void;
+  onSimulate?: () => void;
 }
 
 export const QuoteWizard: React.FC<QuoteWizardProps> = ({
@@ -140,12 +149,24 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   onUpdateInput,
   onSimulate,
 }) => {
-  const [activeTab, setActiveTab] = useState<'profile' | 'beneficiaries' | 'coverage'>('profile');
-  const [isDetectingGps, setIsDetectingGps] = useState(false);
-  const [locationMessage, setLocationMessage] = useState<string | null>(null);
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  // Current Step: 1, 2, 3 or 4
+  const [step, setStep] = useState<number>(1);
+  const [selectedPriority, setSelectedPriority] = useState<WizardPriority>('conforto');
+  const [showLocationEditor, setShowLocationEditor] = useState<boolean>(false);
+  const [isDetectingGps, setIsDetectingGps] = useState<boolean>(false);
+  const [locationFeedback, setLocationFeedback] = useState<string | null>(null);
 
-  // Smooth scroll to simulator container
+  // Step 4 search & WhatsApp lead form
+  const [hospitalSearch, setHospitalSearch] = useState<string>('');
+  const [leadName, setLeadName] = useState<string>('');
+  const [leadPhone, setLeadPhone] = useState<string>('');
+  const [leadEmail, setLeadEmail] = useState<string>('');
+  const [isSubmittingLead, setIsSubmittingLead] = useState<boolean>(false);
+  const [leadSubmitted, setLeadSubmitted] = useState<boolean>(false);
+  const [selectedPlanForProposal, setSelectedPlanForProposal] = useState<string | null>(null);
+  const [expandedPlanBreakdown, setExpandedPlanBreakdown] = useState<string | null>(null);
+
+  // Smooth scroll helper
   const scrollToSimulator = () => {
     setTimeout(() => {
       const el = document.getElementById('simulador');
@@ -155,12 +176,6 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     }, 40);
   };
 
-  const goToTab = (tab: 'profile' | 'beneficiaries' | 'coverage') => {
-    setActiveTab(tab);
-    scrollToSimulator();
-  };
-
-  // Helper to update specific fields in currentInput
   const updateField = <K extends keyof QuoteInput>(key: K, value: QuoteInput[K]) => {
     onUpdateInput({
       ...currentInput,
@@ -168,9 +183,10 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     });
   };
 
+  // Step 1: GPS detection
   const handleGpsDetect = async () => {
     setIsDetectingGps(true);
-    setLocationMessage(null);
+    setLocationFeedback(null);
     try {
       const loc = await detectLocationByGps();
       onUpdateInput({
@@ -179,35 +195,53 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
         state: loc.state,
         detectedLocation: loc,
       });
-      setLocationMessage(`Localização detectada via GPS: ${loc.city}, ${loc.state}`);
-      setTimeout(() => setLocationMessage(null), 4000);
+      setLocationFeedback(`Localização detectada via GPS: ${loc.city}, ${loc.state}`);
+      setTimeout(() => {
+        setLocationFeedback(null);
+        setShowLocationEditor(false);
+      }, 2500);
     } catch (err: any) {
-      setLocationMessage(err.message || 'Não foi possível obter sinal de GPS.');
+      setLocationFeedback(err.message || 'Não foi possível obter sinal de GPS.');
     } finally {
       setIsDetectingGps(false);
     }
   };
 
-  // Add a new beneficiary
-  const handleAddBeneficiary = () => {
-    const defaultAge = 30;
-    const count = currentInput.beneficiaries.length;
-    const defaultRel = count === 0 ? 'Titular' : count === 1 ? 'Cônjuge / Companheiro(a)' : 'Filho(a)';
-    const newBeneficiary: Beneficiary = {
-      id: `ben-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      name: `Dependente ${count}`,
-      relationship: defaultRel,
-      age: defaultAge,
-      ageBracket: getAnsAgeBracket(defaultAge),
-    };
-
-    onUpdateInput({
-      ...currentInput,
-      beneficiaries: [...currentInput.beneficiaries, newBeneficiary],
-    });
+  // Step 1: Select Contract Type and auto-advance
+  const handleSelectContractType = (type: ContractType) => {
+    updateField('contractType', type);
+    setStep(2);
+    scrollToSimulator();
   };
 
-  // Update a single beneficiary
+  // Step 2: Set Lives count via quick 1-touch selector
+  const handleSetLivesCount = (count: number) => {
+    const current = currentInput.beneficiaries;
+    if (count > current.length) {
+      const toAdd = count - current.length;
+      const newItems: Beneficiary[] = Array.from({ length: toAdd }).map((_, i) => {
+        const idx = current.length + i;
+        const defaultRel = idx === 0 ? 'Titular' : idx === 1 ? 'Cônjuge / Companheiro(a)' : 'Filho(a)';
+        return {
+          id: `ben-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
+          name: `Beneficiário ${idx + 1}`,
+          relationship: defaultRel,
+          age: 30,
+          ageBracket: getAnsAgeBracket(30),
+        };
+      });
+      onUpdateInput({
+        ...currentInput,
+        beneficiaries: [...current, ...newItems],
+      });
+    } else if (count < current.length) {
+      onUpdateInput({
+        ...currentInput,
+        beneficiaries: current.slice(0, Math.max(1, count)),
+      });
+    }
+  };
+
   const handleUpdateBeneficiary = (id: string, updates: Partial<Beneficiary>) => {
     const updated = currentInput.beneficiaries.map((b) => {
       if (b.id !== id) return b;
@@ -219,14 +253,29 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
         ageBracket: getAnsAgeBracket(newAge),
       };
     });
-
     onUpdateInput({
       ...currentInput,
       beneficiaries: updated,
     });
   };
 
-  // Remove a beneficiary (minimum 1)
+  const handleAddBeneficiary = () => {
+    const defaultAge = 30;
+    const count = currentInput.beneficiaries.length;
+    const defaultRel = count === 0 ? 'Titular' : count === 1 ? 'Cônjuge / Companheiro(a)' : 'Filho(a)';
+    const newBeneficiary: Beneficiary = {
+      id: `ben-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      name: `Beneficiário ${count + 1}`,
+      relationship: defaultRel,
+      age: defaultAge,
+      ageBracket: getAnsAgeBracket(defaultAge),
+    };
+    onUpdateInput({
+      ...currentInput,
+      beneficiaries: [...currentInput.beneficiaries, newBeneficiary],
+    });
+  };
+
   const handleRemoveBeneficiary = (id: string) => {
     if (currentInput.beneficiaries.length <= 1) return;
     onUpdateInput({
@@ -235,398 +284,236 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     });
   };
 
-  // Preset loaders for fast testing
-  const loadPreset = (type: 'jovem' | 'casal_filho' | 'familia_senior' | 'pme') => {
-    if (type === 'jovem') {
-      onUpdateInput({
-        ...currentInput,
-        contractType: 'individual',
-        accommodation: 'enfermaria',
-        copay: 'com_coparticipacao',
-        beneficiaries: [
-          { id: 'ben-1', name: 'Titular', relationship: 'Titular', age: 26, ageBracket: '24-28' },
-        ],
+  // Step 3: Select Priority and auto-advance
+  const handleSelectPriority = (priority: WizardPriority) => {
+    let accommodation: AccommodationType = currentInput.accommodation;
+    let copay: CopayType = currentInput.copay;
+    let coverageArea: CoverageArea = currentInput.coverageArea;
+
+    if (priority === 'menor_preco') {
+      accommodation = 'enfermaria';
+      copay = 'com_coparticipacao';
+    } else if (priority === 'conforto') {
+      accommodation = 'apartamento';
+      copay = 'com_coparticipacao';
+    } else if (priority === 'sem_copart') {
+      accommodation = 'apartamento';
+      copay = 'sem_coparticipacao';
+    } else if (priority === 'nacional') {
+      accommodation = 'apartamento';
+      coverageArea = 'nacional';
+    }
+
+    setSelectedPriority(priority);
+    onUpdateInput({
+      ...currentInput,
+      accommodation,
+      copay,
+      coverageArea,
+    });
+
+    setStep(4);
+    scrollToSimulator();
+    if (onSimulate) onSimulate();
+  };
+
+  // Step 4: Calculate and Rank Plans
+  const calculatedQuotes: CalculatedPlanQuote[] = useMemo(() => {
+    let quotes = HEALTH_PLANS_DATABASE.map((plan) => calculateSinglePlanQuote(plan, currentInput));
+
+    // Sort according to priority
+    if (selectedPriority === 'menor_preco') {
+      quotes.sort((a, b) => a.totalMonthlyPrice - b.totalMonthlyPrice);
+    } else if (selectedPriority === 'conforto') {
+      quotes.sort((a, b) => {
+        if (a.accommodation === 'apartamento' && b.accommodation !== 'apartamento') return -1;
+        if (b.accommodation === 'apartamento' && a.accommodation !== 'apartamento') return 1;
+        return b.ansScore - a.ansScore;
       });
-    } else if (type === 'casal_filho') {
-      onUpdateInput({
-        ...currentInput,
-        contractType: 'empresarial',
-        accommodation: 'apartamento',
-        copay: 'com_coparticipacao',
-        beneficiaries: [
-          { id: 'ben-1', name: 'Titular (Sócio)', relationship: 'Titular', age: 34, ageBracket: '34-38' },
-          { id: 'ben-2', name: 'Cônjuge', relationship: 'Cônjuge / Companheiro(a)', age: 32, ageBracket: '29-33' },
-          { id: 'ben-3', name: 'Filho', relationship: 'Filho(a)', age: 4, ageBracket: '00-18' },
-        ],
+    } else if (selectedPriority === 'sem_copart') {
+      quotes.sort((a, b) => {
+        if (a.copay === 'sem_coparticipacao' && b.copay !== 'sem_coparticipacao') return -1;
+        if (b.copay === 'sem_coparticipacao' && a.copay !== 'sem_coparticipacao') return 1;
+        return a.totalMonthlyPrice - b.totalMonthlyPrice;
       });
-    } else if (type === 'familia_senior') {
-      onUpdateInput({
-        ...currentInput,
-        contractType: 'empresarial',
-        accommodation: 'apartamento',
-        copay: 'sem_coparticipacao',
-        beneficiaries: [
-          { id: 'ben-1', name: 'Titular', relationship: 'Titular', age: 62, ageBracket: '59+' },
-          { id: 'ben-2', name: 'Cônjuge', relationship: 'Cônjuge / Companheiro(a)', age: 58, ageBracket: '54-58' },
-        ],
+    } else if (selectedPriority === 'nacional') {
+      quotes.sort((a, b) => {
+        if (a.coverageArea === 'nacional' && b.coverageArea !== 'nacional') return -1;
+        if (b.coverageArea === 'nacional' && a.coverageArea !== 'nacional') return 1;
+        return (b.reimbursementConsultation || 0) - (a.reimbursementConsultation || 0);
       });
-    } else if (type === 'pme') {
-      onUpdateInput({
-        ...currentInput,
-        contractType: 'empresarial',
-        accommodation: 'enfermaria',
-        copay: 'com_coparticipacao',
-        beneficiaries: [
-          { id: 'ben-1', name: 'Colaborador 1', relationship: 'Titular', age: 25, ageBracket: '24-28' },
-          { id: 'ben-2', name: 'Colaborador 2', relationship: 'Colaborador(a)', age: 31, ageBracket: '29-33' },
-          { id: 'ben-3', name: 'Colaborador 3', relationship: 'Colaborador(a)', age: 42, ageBracket: '39-43' },
-          { id: 'ben-4', name: 'Colaborador 4', relationship: 'Colaborador(a)', age: 29, ageBracket: '29-33' },
-          { id: 'ben-5', name: 'Colaborador 5', relationship: 'Colaborador(a)', age: 36, ageBracket: '34-38' },
-          { id: 'ben-6', name: 'Diretor', relationship: 'Sócio(a)', age: 52, ageBracket: '49-53' },
-        ],
+    }
+
+    // Filter by hospital search if user typed anything
+    if (hospitalSearch.trim()) {
+      const q = hospitalSearch.trim().toLowerCase();
+      quotes = quotes.filter((plan) =>
+        plan.hospitals.some((h) => h.toLowerCase().includes(q))
+      );
+    }
+
+    return quotes;
+  }, [currentInput, selectedPriority, hospitalSearch]);
+
+  // Step 4: WhatsApp Lead Submission
+  const handleSubmitLeadWhatsApp = async (e: React.FormEvent, targetQuote?: CalculatedPlanQuote) => {
+    e.preventDefault();
+    if (!leadName.trim() || !leadPhone.trim()) return;
+
+    setIsSubmittingLead(true);
+    const chosenPlan = targetQuote || calculatedQuotes[0];
+
+    const ageSummary = currentInput.beneficiaries
+      .map((b) => `${b.name} (${b.relationship}): ${b.age}a [${b.ageBracket}]`)
+      .join(', ');
+
+    const breakdownNotes = currentInput.beneficiaries
+      .map((b) => `${b.name} [${b.relationship}] ${b.age} anos (${b.ageBracket})`)
+      .join('; ');
+
+    const urlParams = new URLSearchParams(window.location.search);
+
+    try {
+      await saveLead({
+        name: leadName.trim(),
+        phone: leadPhone.trim(),
+        email: leadEmail.trim().toLowerCase() || 'nao_informado@lead.com',
+        city: currentInput.city,
+        state_uf: currentInput.state,
+        lives_count: currentInput.beneficiaries.length,
+        age_brackets_summary: ageSummary,
+        contract_type: currentInput.contractType,
+        accommodation: currentInput.accommodation,
+        copay: currentInput.copay,
+        plan_id: chosenPlan?.planId,
+        plan_name: chosenPlan?.planName,
+        operator_name: chosenPlan?.operatorName,
+        estimated_price: chosenPlan?.totalMonthlyPrice,
+        price_range_min: chosenPlan?.priceRangeMin,
+        price_range_max: chosenPlan?.priceRangeMax,
+        utm_source: urlParams.get('utm_source') || 'simulador_step_wizard',
+        utm_medium: urlParams.get('utm_medium') || 'whatsapp_lead',
+        utm_campaign: urlParams.get('utm_campaign') || undefined,
+        status: 'novo',
+        notes: `Simulação Passo a Passo: Prioridade ${selectedPriority}. Vidas: ${breakdownNotes}.`,
       });
+
+      setLeadSubmitted(true);
+
+      // Open WhatsApp directly
+      const msg = `Olá! Gostaria de receber a proposta oficial do plano *${chosenPlan?.planName}* (${chosenPlan?.operatorName}) para *${currentInput.beneficiaries.length} vida(s)* em *${currentInput.city} - ${currentInput.state}*. Estimativa total: R$ ${chosenPlan?.totalMonthlyPrice.toLocaleString('pt-BR')}/mês. Meu nome é *${leadName.trim()}*.`;
+      const encodedMsg = encodeURIComponent(msg);
+      window.open(`https://api.whatsapp.com/send?text=${encodedMsg}`, '_blank');
+    } catch (err) {
+      console.error('Erro ao registrar lead:', err);
+      setLeadSubmitted(true);
+    } finally {
+      setIsSubmittingLead(false);
     }
   };
 
-  const contractTypeLabel = useMemo(() => {
-    switch (currentInput.contractType) {
-      case 'empresarial':
-        return 'Empresarial / MEI (-35%)';
-      case 'adesao':
-        return 'Coletivo Adesão (-18%)';
-      case 'individual':
-      default:
-        return 'Individual PF';
-    }
-  }, [currentInput.contractType]);
-
   return (
-    <div id="simulador" className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden scroll-mt-24">
-      {/* Header bar of wizard */}
-      <div className="p-3.5 sm:p-6 border-b border-slate-100 bg-slate-50/50">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold font-display text-slate-900">
-              Configurador Condicional de Cotação
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Personalize a modalidade, as vidas e a cobertura para calcular a estimativa média de mercado.
-            </p>
-          </div>
-
-          {/* Quick presets buttons - smooth horizontal touch scroll on mobile without overflow */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 w-full max-w-full">
-            <span className="text-slate-400 font-medium text-[11px] whitespace-nowrap shrink-0">Exemplos Rápidos:</span>
+    <div
+      id="simulador"
+      className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden scroll-mt-20 transition-all"
+    >
+      {/* Top Thin Progress Bar */}
+      <div className="bg-slate-50/80 px-4 sm:px-6 py-3 border-b border-slate-100 flex items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2">
+          {step > 1 ? (
             <button
-              onClick={() => loadPreset('jovem')}
-              className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs rounded-lg border border-slate-200 transition-colors whitespace-nowrap shrink-0 min-h-[36px]"
+              type="button"
+              onClick={() => {
+                setStep((prev) => Math.max(1, prev - 1));
+                scrollToSimulator();
+              }}
+              className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 font-semibold transition-colors py-1 px-2 rounded-lg hover:bg-slate-200/60"
             >
-              Jovem 26 anos
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Voltar</span>
             </button>
-            <button
-              onClick={() => loadPreset('casal_filho')}
-              className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-teal-700 font-medium text-xs rounded-lg border border-teal-200 transition-colors whitespace-nowrap shrink-0 min-h-[36px]"
-            >
-              Casal + 1 Filho (MEI)
-            </button>
-            <button
-              onClick={() => loadPreset('familia_senior')}
-              className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs rounded-lg border border-slate-200 transition-colors whitespace-nowrap shrink-0 min-h-[36px]"
-            >
-              Sênior 59+
-            </button>
-            <button
-              onClick={() => loadPreset('pme')}
-              className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs rounded-lg border border-slate-200 transition-colors whitespace-nowrap shrink-0 min-h-[36px]"
-            >
-              PME 6 Vidas
-            </button>
-          </div>
+          ) : (
+            <div className="flex items-center gap-1.5 text-slate-700 font-semibold">
+              <Sparkles className="w-4 h-4 text-teal-600" />
+              <span>Simulador Inteligente</span>
+            </div>
+          )}
         </div>
 
-        {/* Wizard navigation segmented tabs - 3 intuitive primary sections */}
-        <div className="flex items-center gap-1 mt-4 sm:mt-6 p-1 bg-slate-200/70 rounded-xl overflow-x-auto text-xs font-semibold no-scrollbar w-full max-w-full">
-          <button
-            onClick={() => goToTab('profile')}
-            className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 rounded-lg transition-all whitespace-nowrap shrink-0 min-h-[42px] ${
-              activeTab === 'profile'
-                ? 'bg-white text-slate-900 shadow-sm font-bold ring-1 ring-slate-300'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Building2 className={`w-4 h-4 shrink-0 ${activeTab === 'profile' ? 'text-teal-600' : 'text-slate-400'}`} />
-            <span className="sm:hidden">1. Perfil</span>
-            <span className="hidden sm:inline">1. Perfil (Tipo & Local)</span>
-          </button>
-
-          <button
-            onClick={() => goToTab('beneficiaries')}
-            className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 rounded-lg transition-all whitespace-nowrap shrink-0 min-h-[42px] ${
-              activeTab === 'beneficiaries'
-                ? 'bg-white text-slate-900 shadow-sm font-bold ring-1 ring-slate-300'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className={`w-4 h-4 shrink-0 ${activeTab === 'beneficiaries' ? 'text-teal-600' : 'text-slate-400'}`} />
-            <span className="sm:hidden">2. Vidas ({currentInput.beneficiaries.length})</span>
-            <span className="hidden sm:inline">2. Vidas ({currentInput.beneficiaries.length} beneficiários)</span>
-          </button>
-
-          <button
-            onClick={() => goToTab('coverage')}
-            className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 rounded-lg transition-all whitespace-nowrap shrink-0 min-h-[42px] ${
-              activeTab === 'coverage'
-                ? 'bg-white text-slate-900 shadow-sm font-bold ring-1 ring-slate-300'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Shield className={`w-4 h-4 shrink-0 ${activeTab === 'coverage' ? 'text-teal-600' : 'text-slate-400'}`} />
-            <span className="sm:hidden">3. Cobertura</span>
-            <span className="hidden sm:inline">3. Cobertura & Filtros</span>
-          </button>
-        </div>
-
-        {/* Real-time Dynamic Context Summary Ribbon */}
-        <div className="mt-3.5 p-2.5 sm:p-3 bg-white rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5 text-slate-600 font-medium">
-            <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-            <span className="font-bold text-slate-800 text-[11px] sm:text-xs">Resumo da Seleção:</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => goToTab('profile')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                activeTab === 'profile'
-                  ? 'bg-teal-50 border-teal-300 text-teal-900 font-semibold'
-                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-              }`}
-              title="Ir para edição de modalidade e local"
-            >
-              <Building2 className="w-3 h-3 text-teal-600 shrink-0" />
-              <span>{contractTypeLabel}</span>
-              <span className="text-slate-400">·</span>
-              <span>{currentInput.city || currentInput.state} ({currentInput.state})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => goToTab('beneficiaries')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                activeTab === 'beneficiaries'
-                  ? 'bg-teal-50 border-teal-300 text-teal-900 font-semibold'
-                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-              }`}
-              title="Ir para edição de vidas e idades"
-            >
-              <Users className="w-3 h-3 text-teal-600 shrink-0" />
-              <span>{currentInput.beneficiaries.length} {currentInput.beneficiaries.length === 1 ? 'vida' : 'vidas'}</span>
-              <span className="text-slate-400">({currentInput.beneficiaries.map((b) => `${b.age}a`).join(', ')})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => goToTab('coverage')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                activeTab === 'coverage'
-                  ? 'bg-teal-50 border-teal-300 text-teal-900 font-semibold'
-                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-              }`}
-              title="Ir para edição de cobertura e filtros"
-            >
-              <Shield className="w-3 h-3 text-teal-600 shrink-0" />
-              <span className="capitalize">{currentInput.accommodation}</span>
-              <span className="text-slate-400">·</span>
-              <span>{currentInput.copay === 'com_coparticipacao' ? 'Com Copart.' : 'Sem Copart.'}</span>
-              <span className="text-slate-400">·</span>
-              <span className="capitalize">{currentInput.coverageArea}</span>
-            </button>
+        {/* Step indicator and progress pill */}
+        <div className="flex items-center gap-2.5">
+          <span className="font-semibold text-slate-700 text-xs">
+            Passo <strong className="text-teal-700 font-bold">{step}</strong> de 4
+          </span>
+          <div className="w-24 sm:w-32 h-2 bg-slate-200 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-teal-600 transition-all duration-300 rounded-full"
+              style={{ width: `${(step / 4) * 100}%` }}
+            />
           </div>
         </div>
       </div>
 
-      {/* Main Tab Content */}
-      <div className="p-3.5 sm:p-6">
-        {/* TAB 1: Profile & Location */}
-        {activeTab === 'profile' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2 text-center sm:text-left">
-                Modalidade de Contratação
-              </label>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-3">
-                {/* Empresarial / MEI */}
-                <div
-                  onClick={() => updateField('contractType', 'empresarial')}
-                  className={`cursor-pointer p-3 sm:p-3.5 rounded-xl border-2 transition-all flex flex-col justify-between active:scale-[0.99] ${
-                    currentInput.contractType === 'empresarial'
-                      ? 'border-teal-600 bg-teal-50/50 text-teal-950 shadow-xs'
-                      : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-white'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-1.5 mb-1.5">
-                      <div className="flex items-center gap-1.5 sm:gap-2 font-bold text-xs sm:text-sm text-slate-900 min-w-0">
-                        <span
-                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                            currentInput.contractType === 'empresarial'
-                              ? 'border-teal-600 bg-teal-600'
-                              : 'border-slate-300'
-                          }`}
-                        >
-                          {currentInput.contractType === 'empresarial' && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                          )}
-                        </span>
-                        <Building2 className="w-4 h-4 text-teal-600 shrink-0" />
-                        <span className="truncate">Empresarial / MEI</span>
-                      </div>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded shrink-0">
-                        -35% OFF
-                      </span>
-                    </div>
-                    <p className="text-[11px] sm:text-xs text-slate-500 leading-snug">
-                      Válido para MEI, Eireli, LTDA a partir de 1 ou 2 vidas (titular + dependente).
-                    </p>
-                  </div>
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center text-[10px] text-teal-700 font-semibold">
-                    CNPJ Ativo
-                  </div>
-                </div>
-
-                {/* Individual / Familiar */}
-                <div
-                  onClick={() => updateField('contractType', 'individual')}
-                  className={`cursor-pointer p-3 sm:p-3.5 rounded-xl border-2 transition-all flex flex-col justify-between active:scale-[0.99] ${
-                    currentInput.contractType === 'individual'
-                      ? 'border-teal-600 bg-teal-50/50 text-teal-950 shadow-xs'
-                      : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-white'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-1.5 mb-1.5">
-                      <div className="flex items-center gap-1.5 sm:gap-2 font-bold text-xs sm:text-sm text-slate-900 min-w-0">
-                        <span
-                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                            currentInput.contractType === 'individual'
-                              ? 'border-teal-600 bg-teal-600'
-                              : 'border-slate-300'
-                          }`}
-                        >
-                          {currentInput.contractType === 'individual' && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                          )}
-                        </span>
-                        <User className="w-4 h-4 text-teal-600 shrink-0" />
-                        <span className="truncate">Individual / Familiar</span>
-                      </div>
-                      <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
-                        ANS PF
-                      </span>
-                    </div>
-                    <p className="text-[11px] sm:text-xs text-slate-500 leading-snug">
-                      Pessoa física com reajuste anual direto pela ANS. Sem exigência de CNPJ.
-                    </p>
-                  </div>
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center text-[10px] text-slate-600 font-semibold">
-                    CPF Direto
-                  </div>
-                </div>
-
-                {/* Coletivo por Adesão */}
-                <div
-                  onClick={() => updateField('contractType', 'adesao')}
-                  className={`cursor-pointer p-3 sm:p-3.5 rounded-xl border-2 transition-all flex flex-col justify-between active:scale-[0.99] ${
-                    currentInput.contractType === 'adesao'
-                      ? 'border-teal-600 bg-teal-50/50 text-teal-950 shadow-xs'
-                      : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-white'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-1.5 mb-1.5">
-                      <div className="flex items-center gap-1.5 sm:gap-2 font-bold text-xs sm:text-sm text-slate-900 min-w-0">
-                        <span
-                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                            currentInput.contractType === 'adesao'
-                              ? 'border-teal-600 bg-teal-600'
-                              : 'border-slate-300'
-                          }`}
-                        >
-                          {currentInput.contractType === 'adesao' && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                          )}
-                        </span>
-                        <Users className="w-4 h-4 text-teal-600 shrink-0" />
-                        <span className="truncate">Coletivo Adesão</span>
-                      </div>
-                      <span className="text-[10px] font-bold text-teal-700 bg-teal-100 px-1.5 py-0.5 rounded shrink-0">
-                        -18% OFF
-                      </span>
-                    </div>
-                    <p className="text-[11px] sm:text-xs text-slate-500 leading-snug">
-                      Para profissionais vinculados a sindicatos, conselhos (CRM, OAB, CREA) ou estudantes.
-                    </p>
-                  </div>
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center text-[10px] text-slate-600 font-semibold">
-                    Entidades de Classe
-                  </div>
-                </div>
+      {/* Main Wizard Content Area */}
+      <div className="p-4 sm:p-8">
+        {/* ========================================================= */}
+        {/* PASSO 1: MODALIDADE & CIDADE DETECTADA                    */}
+        {/* ========================================================= */}
+        {step === 1 && (
+          <div className="max-w-2xl mx-auto space-y-6 animate-in fade-in duration-200">
+            {/* Location Pill Header (Discreet & Editable) */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs text-slate-700">
+              <div className="flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-teal-600 shrink-0" />
+                <span>
+                  Cotando para{' '}
+                  <strong className="text-slate-900 font-bold">
+                    {currentInput.city || 'São Paulo'} - {currentInput.state}
+                  </strong>
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowLocationEditor(!showLocationEditor)}
+                className="text-teal-700 hover:text-teal-900 font-semibold underline underline-offset-2"
+              >
+                {showLocationEditor ? 'Fechar edição' : 'Alterar cidade'}
+              </button>
             </div>
 
-            {/* Location selector with GPS precision */}
-            <div className="pt-4 border-t border-slate-100 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-center sm:text-left">
-                <div className="flex flex-col items-center sm:items-start text-center sm:text-left">
-                  <label className="block text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                    Identificação de Localização
-                  </label>
-                  <p className="text-xs text-slate-500">
-                    A precificação e a disponibilidade de rede hospitalar dependem do seu Estado e Cidade.
-                  </p>
-                </div>
-
-                {/* Instant GPS button */}
-                <button
-                  type="button"
-                  onClick={handleGpsDetect}
-                  disabled={isDetectingGps}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold rounded-xl transition-colors border border-teal-200 shrink-0 mx-auto sm:mx-0 h-10 active:scale-[0.98] w-full sm:w-auto max-w-xs"
-                >
-                  {isDetectingGps ? (
-                    <>
+            {/* Inline Location Editor if opened */}
+            {showLocationEditor && (
+              <div className="p-4 bg-teal-50/50 rounded-2xl border border-teal-200 space-y-3 animate-in fade-in">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-teal-950">Selecione seu Estado e Cidade:</span>
+                  <button
+                    type="button"
+                    onClick={handleGpsDetect}
+                    disabled={isDetectingGps}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-800 border border-teal-300 rounded-xl text-xs font-semibold hover:bg-teal-50"
+                  >
+                    {isDetectingGps ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Detectando GPS...</span>
-                    </>
-                  ) : (
-                    <>
+                    ) : (
                       <Crosshair className="w-3.5 h-3.5 text-teal-600" />
-                      <span>Detectar GPS Automático</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {locationMessage && (
-                <div className="p-2.5 rounded-lg bg-teal-50 border border-teal-200 text-xs text-teal-900 flex items-center justify-center sm:justify-start gap-2 text-center sm:text-left animate-in fade-in">
-                  <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                  <span>{locationMessage}</span>
+                    )}
+                    <span>Detectar GPS</span>
+                  </button>
                 </div>
-              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-full">
-                {/* State selector */}
-                <div className="flex flex-col items-center sm:items-stretch text-center sm:text-left w-full">
-                  <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                    Estado (UF)
-                  </label>
-                  <div className="relative w-full max-w-xs sm:max-w-none">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3" />
+                {locationFeedback && (
+                  <p className="text-xs text-teal-900 font-medium">{locationFeedback}</p>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
+                      Estado (UF)
+                    </label>
                     <select
                       value={currentInput.state}
                       onChange={(e) => updateField('state', e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10 text-center sm:text-left"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10"
                     >
                       {BRAZILIAN_STATES.map((st) => (
                         <option key={st.uf} value={st.uf}>
@@ -635,70 +522,168 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                       ))}
                     </select>
                   </div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">
-                    Regional oficial da ANS
-                  </span>
-                </div>
-
-                {/* City input */}
-                <div className="flex flex-col items-center sm:items-stretch text-center sm:text-left w-full">
-                  <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                    Cidade
-                  </label>
-                  <div className="w-full max-w-xs sm:max-w-none">
+                  <div>
+                    <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
+                      Cidade
+                    </label>
                     <input
                       type="text"
                       value={currentInput.city}
                       onChange={(e) => updateField('city', e.target.value)}
-                      placeholder="Ex: São Paulo"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10 text-center sm:text-left"
+                      placeholder="Ex: Niterói"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10"
                     />
                   </div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">
-                    Município da contratação
-                  </span>
                 </div>
               </div>
+            )}
 
-              {/* Step Navigation to Next Tab */}
-              <div className="pt-3 border-t border-slate-100 flex justify-center sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => goToTab('beneficiaries')}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl shadow-xs transition-colors h-11 active:scale-[0.98]"
-                >
-                  <span>Avançar para Vidas & Idades ({currentInput.beneficiaries.length})</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+            {/* Single Core Question */}
+            <div className="text-center sm:text-left space-y-1">
+              <h2 className="text-xl sm:text-2xl font-bold font-display text-slate-900 tracking-tight">
+                Qual tipo de plano você procura?
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Selecione a modalidade para aplicar os descontos regulamentados vigentes.
+              </p>
+            </div>
+
+            {/* 3 Big Clickable Cards */}
+            <div className="grid grid-cols-1 gap-3.5">
+              {/* Option 1: Empresarial / MEI */}
+              <div
+                onClick={() => handleSelectContractType('empresarial')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-4 hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  currentInput.contractType === 'empresarial'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm sm:text-base text-slate-900">
+                        Empresarial / MEI
+                      </span>
+                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                        -35% OFF
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                      Válido para MEI, Eireli, LTDA a partir de 1 ou 2 vidas (titular + dependente).
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-teal-600 group-hover:translate-x-1 transition-all shrink-0" />
+              </div>
+
+              {/* Option 2: Individual / Familiar */}
+              <div
+                onClick={() => handleSelectContractType('individual')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-4 hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  currentInput.contractType === 'individual'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                    <User className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm sm:text-base text-slate-900">
+                        Individual / Familiar (CPF)
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
+                        ANS PF
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                      Contratação direta no CPF com reajuste anual regulamentado pela ANS.
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-teal-600 group-hover:translate-x-1 transition-all shrink-0" />
+              </div>
+
+              {/* Option 3: Coletivo por Adesão */}
+              <div
+                onClick={() => handleSelectContractType('adesao')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-4 hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  currentInput.contractType === 'adesao'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm sm:text-base text-slate-900">
+                        Coletivo por Adesão
+                      </span>
+                      <span className="text-[10px] font-bold text-teal-700 bg-teal-100 px-2 py-0.5 rounded-full">
+                        -18% OFF
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                      Para profissionais vinculados a sindicatos, conselhos (CRM, OAB, CREA) ou estudantes.
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-teal-600 group-hover:translate-x-1 transition-all shrink-0" />
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: Beneficiaries & Ages */}
-        {activeTab === 'beneficiaries' && (
-          <div className="space-y-4 animate-in fade-in duration-200">
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-              <div className="flex flex-col items-center sm:items-start text-center sm:text-left">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Beneficiários do Plano ({currentInput.beneficiaries.length} vidas)
-                </h3>
-                <p className="text-xs text-slate-500">
-                  A cotação é calculada vida a vida com base nas 10 faixas etárias regulamentadas pela ANS.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleAddBeneficiary}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-xl transition-colors border border-teal-200 min-h-[40px] w-full sm:w-auto active:scale-[0.98]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Adicionar Mais uma Vida</span>
-              </button>
+        {/* ========================================================= */}
+        {/* PASSO 2: VIDAS & IDADES                                    */}
+        {/* ========================================================= */}
+        {step === 2 && (
+          <div className="max-w-2xl mx-auto space-y-6 animate-in fade-in duration-200">
+            <div className="text-center sm:text-left space-y-1">
+              <h2 className="text-xl sm:text-2xl font-bold font-display text-slate-900 tracking-tight">
+                Quantas pessoas entrarão no plano?
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Toque na quantidade de vidas para gerar os campos automaticamente.
+              </p>
             </div>
 
-            {/* List of Beneficiaries */}
-            <div className="space-y-3">
+            {/* Quick 1-Touch Lives Count Selector */}
+            <div className="grid grid-cols-5 gap-2">
+              {[1, 2, 3, 4, 5].map((num) => {
+                const isSelected =
+                  num === 5
+                    ? currentInput.beneficiaries.length >= 5
+                    : currentInput.beneficiaries.length === num;
+
+                return (
+                  <button
+                    type="button"
+                    key={num}
+                    onClick={() => handleSetLivesCount(num)}
+                    className={`py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all border text-center ${
+                      isSelected
+                        ? 'bg-teal-600 text-white border-teal-600 shadow-sm ring-2 ring-teal-200'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    <span>{num === 5 ? '5+ vidas' : `${num} vida${num > 1 ? 's' : ''}`}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Beneficiaries Rows */}
+            <div className="space-y-3 pt-2">
               {currentInput.beneficiaries.map((b, idx) => {
                 const bracket = getAnsAgeBracket(b.age);
                 const bracketFactor = ANS_BRACKET_FACTORS[bracket];
@@ -706,17 +691,17 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                 return (
                   <div
                     key={b.id}
-                    className="p-3.5 sm:p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3 transition-shadow hover:shadow-xs"
+                    className="p-3.5 sm:p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2.5 transition-shadow hover:shadow-xs"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
+                        <span className="w-5 h-5 rounded-full bg-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
                           {idx + 1}
-                        </div>
-                        <span className="font-semibold text-xs text-slate-900">
-                          {b.name || `Beneficiário ${idx + 1}`}
                         </span>
-                        <span className="text-[11px] text-teal-700 bg-teal-100/70 px-2 py-0.5 rounded-md font-medium">
+                        <span className="font-bold text-xs text-slate-900">
+                          {b.name || `Pessoa ${idx + 1}`}
+                        </span>
+                        <span className="text-[10px] text-teal-700 bg-teal-100/70 px-2 py-0.5 rounded font-medium">
                           {b.relationship}
                         </span>
                       </div>
@@ -725,32 +710,30 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRemoveBeneficiary(b.id)}
-                          title="Remover beneficiário"
-                          className="p-2 text-slate-400 hover:text-rose-600 rounded-lg transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center active:scale-[0.95]"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition-colors"
+                          title="Remover vida"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2.5 items-center">
-                      <div className="md:col-span-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                      <div className="sm:col-span-4">
                         <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                          Nome / Identificação
+                          Nome
                         </label>
                         <input
                           type="text"
                           value={b.name}
-                          onChange={(e) =>
-                            handleUpdateBeneficiary(b.id, { name: e.target.value })
-                          }
-                          placeholder="Ex: Titular, Carlos, Filha..."
-                          className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10 min-h-[42px]"
+                          onChange={(e) => handleUpdateBeneficiary(b.id, { name: e.target.value })}
+                          placeholder="Ex: Carlos, Ana..."
+                          className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10 min-h-[40px]"
                         />
                       </div>
 
-                      {/* Parentesco Livre: Seletor + Edição Personalizada */}
-                      <div className="md:col-span-4">
+                      {/* Parentesco Flexível */}
+                      <div className="sm:col-span-4">
                         <RelationshipField
                           id={b.id}
                           value={b.relationship}
@@ -758,20 +741,18 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                         />
                       </div>
 
-                      <div className="md:col-span-2">
+                      {/* Idade */}
+                      <div className="sm:col-span-4">
                         <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                          Idade (anos)
+                          Idade: <strong>{b.age} anos</strong> ({getAnsAgeBracketLabel(bracket)})
                         </label>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
-                              handleUpdateBeneficiary(b.id, {
-                                age: Math.max(0, b.age - 1),
-                              })
+                              handleUpdateBeneficiary(b.id, { age: Math.max(0, b.age - 1) })
                             }
-                            className="w-9 h-9 min-h-[38px] min-w-[38px] rounded-lg bg-white border border-slate-200 hover:bg-slate-100 active:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0 transition-colors"
-                            aria-label="Diminuir idade"
+                            className="w-9 h-9 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 active:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0"
                           >
                             <Minus className="w-3.5 h-3.5" />
                           </button>
@@ -785,31 +766,18 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                                 age: parseInt(e.target.value, 10) || 0,
                               })
                             }
-                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 text-center h-9 min-h-[38px]"
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 text-center h-9"
                           />
                           <button
                             type="button"
                             onClick={() =>
-                              handleUpdateBeneficiary(b.id, {
-                                age: Math.min(110, b.age + 1),
-                              })
+                              handleUpdateBeneficiary(b.id, { age: Math.min(110, b.age + 1) })
                             }
-                            className="w-9 h-9 min-h-[38px] min-w-[38px] rounded-lg bg-white border border-slate-200 hover:bg-slate-100 active:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0 transition-colors"
-                            aria-label="Aumentar idade"
+                            className="w-9 h-9 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 active:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0"
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      </div>
-
-                      <div className="col-span-1 sm:col-span-2 md:col-span-2 bg-white p-2 rounded-lg border border-slate-200 flex items-center justify-between md:flex-col md:items-start">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">Faixa ANS</span>
-                        <span className="text-xs font-semibold text-slate-800">
-                          {getAnsAgeBracketLabel(bracket)}
-                        </span>
-                        <span className="text-[10px] text-teal-600 font-mono">
-                          Fator {bracketFactor.toFixed(2)}x
-                        </span>
                       </div>
                     </div>
                   </div>
@@ -817,296 +785,458 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
               })}
             </div>
 
-            <div className="p-3 bg-amber-50 rounded-xl border border-amber-200/80 text-xs text-amber-900 flex items-start gap-2.5">
-              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <p>
-                <strong>Regra ANS RN 563:</strong> A variação acumulada entre a 7ª e a 10ª faixa etária
-                não pode ser superior à variação acumulada entre a 1ª e a 7ª faixa, e a última faixa (59+)
-                não pode ser mais do que 6 vezes o valor da primeira (0 a 18 anos).
+            {/* Add Extra Life Button */}
+            <button
+              type="button"
+              onClick={handleAddBeneficiary}
+              className="w-full py-2.5 px-4 rounded-xl border border-dashed border-teal-300 text-teal-800 hover:bg-teal-50/50 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Adicionar Mais uma Pessoa</span>
+            </button>
+
+            {/* Bottom Continue Action */}
+            <div className="pt-4 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep(3);
+                  scrollToSimulator();
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs transition-colors h-11 active:scale-[0.98]"
+              >
+                <span>Continuar para Preferências</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* PASSO 3: O QUE É PRIORIDADE PARA VOCÊ? (COBERTURA)        */}
+        {/* ========================================================= */}
+        {step === 3 && (
+          <div className="max-w-2xl mx-auto space-y-6 animate-in fade-in duration-200">
+            <div className="text-center sm:text-left space-y-1">
+              <h2 className="text-xl sm:text-2xl font-bold font-display text-slate-900 tracking-tight">
+                O que é prioridade para você no plano?
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Toque em uma opção. Nós calibramos a acomodação e a coparticipação ideais na hora.
               </p>
             </div>
 
-            {/* Step Navigation to Next Tab */}
-            <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-2.5 w-full">
-              <button
-                type="button"
-                onClick={() => goToTab('profile')}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-colors min-h-[44px]"
+            {/* 4 Smart Priority Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Priority 1: Menor Mensalidade */}
+              <div
+                onClick={() => handleSelectPriority('menor_preco')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex flex-col justify-between hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  selectedPriority === 'menor_preco'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
               >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Voltar para Perfil</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => goToTab('coverage')}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl shadow-xs transition-colors min-h-[44px]"
-              >
-                <span>Avançar para Cobertura</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: Coverage, Accommodation, Copay & Advanced Filters */}
-        {activeTab === 'coverage' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Acomodação */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                  Tipo de Acomodação em Internação
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div
-                    onClick={() => updateField('accommodation', 'enfermaria')}
-                    className={`cursor-pointer p-3.5 sm:p-4 rounded-xl border-2 transition-all ${
-                      currentInput.accommodation === 'enfermaria'
-                        ? 'border-teal-600 bg-teal-50/40 text-teal-950'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <div className="font-bold text-sm mb-1">Enfermaria</div>
-                    <p className="text-xs text-slate-500">
-                      Quarto coletivo (2 a 4 leitos). Menor custo mensal (econômico).
-                    </p>
-                  </div>
-
-                  <div
-                    onClick={() => updateField('accommodation', 'apartamento')}
-                    className={`cursor-pointer p-3.5 sm:p-4 rounded-xl border-2 transition-all ${
-                      currentInput.accommodation === 'apartamento'
-                        ? 'border-teal-600 bg-teal-50/40 text-teal-950'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <div className="font-bold text-sm mb-1">Apartamento</div>
-                    <p className="text-xs text-slate-500">
-                      Quarto individual com banheiro privativo e acompanhante 24h.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Coparticipação */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                  Modelo de Coparticipação
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div
-                    onClick={() => updateField('copay', 'com_coparticipacao')}
-                    className={`cursor-pointer p-3.5 sm:p-4 rounded-xl border-2 transition-all ${
-                      currentInput.copay === 'com_coparticipacao'
-                        ? 'border-teal-600 bg-teal-50/40 text-teal-950'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-sm">Com Coparticipação</span>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                        -24%
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Mensalidade mais barata. Pequena taxa apenas ao usar consultas/exames.
-                    </p>
-                  </div>
-
-                  <div
-                    onClick={() => updateField('copay', 'sem_coparticipacao')}
-                    className={`cursor-pointer p-3.5 sm:p-4 rounded-xl border-2 transition-all ${
-                      currentInput.copay === 'sem_coparticipacao'
-                        ? 'border-teal-600 bg-teal-50/40 text-teal-950'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <div className="font-bold text-sm mb-1">Sem Coparticipação</div>
-                    <p className="text-xs text-slate-500">
-                      Mensalidade fixa total. Custo zero ao consultar médicos ou realizar exames.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Abrangência Geográfica */}
-            <div className="pt-4 border-t border-slate-100">
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                Abrangência Geográfica
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div
-                  onClick={() => updateField('coverageArea', 'regional')}
-                  className={`cursor-pointer p-3.5 rounded-xl border-2 transition-all ${
-                    currentInput.coverageArea === 'regional'
-                      ? 'border-teal-600 bg-teal-50/40 text-teal-950'
-                      : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                  }`}
-                >
-                  <div className="font-bold text-xs mb-0.5">Regional / Grupo de Municípios</div>
-                  <p className="text-[11px] text-slate-500">
-                    Focado na sua região metropolitana e cidades vizinhas. Maior custo-benefício.
-                  </p>
-                </div>
-
-                <div
-                  onClick={() => updateField('coverageArea', 'nacional')}
-                  className={`cursor-pointer p-3.5 rounded-xl border-2 transition-all ${
-                    currentInput.coverageArea === 'nacional'
-                      ? 'border-teal-600 bg-teal-50/40 text-teal-950'
-                      : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                  }`}
-                >
-                  <div className="font-bold text-xs mb-0.5">Nacional (Todo o Brasil)</div>
-                  <p className="text-[11px] text-slate-500">
-                    Atendimento eletivo e de urgência em qualquer estado da federação.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Collapsible Advanced Filters & Hospitals */}
-            <div className="pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-800 transition-colors border border-slate-200"
-              >
-                <div className="flex items-center gap-2 text-xs font-bold">
-                  <Sliders className="w-4 h-4 text-teal-600" />
-                  <span>Filtros Adicionais & Hospitais de Excelência</span>
-                  {(currentInput.selectedHospitals?.length || 0) > 0 && (
-                    <span className="bg-teal-600 text-white text-[10px] px-1.5 py-0.5 rounded-full">
-                      {currentInput.selectedHospitals?.length} selecionado(s)
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                      Maior Economia
                     </span>
-                  )}
-                </div>
-                {showAdvancedFilters ? (
-                  <ChevronUp className="w-4 h-4 text-slate-500" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-slate-500" />
-                )}
-              </button>
-
-              {showAdvancedFilters && (
-                <div className="mt-4 p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-5 animate-in fade-in">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Hospitais de Referência Desejados (Opcional)
-                    </label>
-                    <p className="text-xs text-slate-500 mb-3">
-                      Marque os hospitais que você faz questão que estejam credenciados:
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                      {REFERENCE_HOSPITALS.slice(0, 9).map((h) => {
-                        const isSelected = (currentInput.selectedHospitals || []).includes(h.name);
-                        return (
-                          <button
-                            type="button"
-                            key={h.name}
-                            onClick={() => {
-                              const current = currentInput.selectedHospitals || [];
-                              const updated = isSelected
-                                ? current.filter((item) => item !== h.name)
-                                : [...current, h.name];
-                              updateField('selectedHospitals', updated);
-                            }}
-                            className={`text-left p-2.5 rounded-xl border text-xs transition-all min-h-[42px] ${
-                              isSelected
-                                ? 'border-teal-600 bg-teal-50 text-teal-900 font-semibold'
-                                : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-white'
-                            }`}
-                          >
-                            <div className="truncate font-medium">{h.name}</div>
-                            <div className="text-[10px] text-slate-400">
-                              {h.city} · {h.tier === 'excelencia' ? 'Nível A' : 'Referência'}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <DollarSign className="w-5 h-5 text-emerald-600" />
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/80">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                        Filtrar por Operadora
-                      </label>
-                      <select
-                        value={currentInput.operatorFilter || 'all'}
-                        onChange={(e) => updateField('operatorFilter', e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 min-h-[42px]"
-                      >
-                        <option value="all">Todas as Operadoras</option>
-                        <option value="amil">Amil Saúde</option>
-                        <option value="bradesco">Bradesco Saúde</option>
-                        <option value="sulamerica">SulAmérica Saúde</option>
-                        <option value="portoseguro">Porto Saúde</option>
-                        <option value="assim">Assim Saúde</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                        Teto Máximo Mensal Desejado (R$)
-                      </label>
-                      <input
-                        type="number"
-                        placeholder="Ex: 1500 (Em branco = sem limite)"
-                        value={currentInput.maxMonthlyBudget || ''}
-                        onChange={(e) =>
-                          updateField(
-                            'maxMonthlyBudget',
-                            e.target.value ? parseFloat(e.target.value) : undefined
-                          )
-                        }
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 font-mono min-h-[42px]"
-                      />
-                    </div>
-                  </div>
+                  <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-snug">
+                    Menor mensalidade possível
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Foco em custo reduzido: quarto coletivo (Enfermaria) e pequena coparticipação apenas ao consultar.
+                  </p>
                 </div>
-              )}
-            </div>
+                <div className="mt-4 pt-2 border-t border-slate-100 text-[11px] font-semibold text-teal-700 flex items-center justify-between">
+                  <span>Selecionar & Avançar</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </div>
 
-            {/* Step Navigation to Simulate */}
-            <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-2.5 w-full">
-              <button
-                type="button"
-                onClick={() => goToTab('beneficiaries')}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-colors min-h-[44px]"
+              {/* Priority 2: Conforto e Referência */}
+              <div
+                onClick={() => handleSelectPriority('conforto')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex flex-col justify-between hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  selectedPriority === 'conforto'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
               >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Voltar para Vidas</span>
-              </button>
-              <button
-                type="button"
-                onClick={onSimulate}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl shadow-xs transition-colors min-h-[44px] active:scale-[0.99]"
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-teal-700 bg-teal-100 px-2 py-0.5 rounded-full">
+                      Mais Escolhido
+                    </span>
+                    <Award className="w-5 h-5 text-teal-600" />
+                  </div>
+                  <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-snug">
+                    Conforto & hospitais de referência
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Quarto privativo individual (Apartamento com acompanhante 24h) e credenciamento de ponta.
+                  </p>
+                </div>
+                <div className="mt-4 pt-2 border-t border-slate-100 text-[11px] font-semibold text-teal-700 flex items-center justify-between">
+                  <span>Selecionar & Avançar</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </div>
+
+              {/* Priority 3: Sem Surpresas */}
+              <div
+                onClick={() => handleSelectPriority('sem_copart')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex flex-col justify-between hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  selectedPriority === 'sem_copart'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
               >
-                <span>Ver Planos & Cotação</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
+                      Custo Fixo 100%
+                    </span>
+                    <Shield className="w-5 h-5 text-blue-600" />
+                  </div>
+                  <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-snug">
+                    Sem surpresas na fatura
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Sem coparticipação: mensalidade fixa total, com custo zero para realizar qualquer consulta ou exame.
+                  </p>
+                </div>
+                <div className="mt-4 pt-2 border-t border-slate-100 text-[11px] font-semibold text-teal-700 flex items-center justify-between">
+                  <span>Selecionar & Avançar</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </div>
+
+              {/* Priority 4: Nacional e Reembolso */}
+              <div
+                onClick={() => handleSelectPriority('nacional')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex flex-col justify-between hover:border-teal-500 hover:shadow-md active:scale-[0.99] ${
+                  selectedPriority === 'nacional'
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full">
+                      VIP Brasil
+                    </span>
+                    <Hospital className="w-5 h-5 text-purple-600" />
+                  </div>
+                  <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-snug">
+                    Cobertura nacional & reembolso
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Atendimento em qualquer estado da federação com direito a reembolso para consultas fora da rede.
+                  </p>
+                </div>
+                <div className="mt-4 pt-2 border-t border-slate-100 text-[11px] font-semibold text-teal-700 flex items-center justify-between">
+                  <span>Selecionar & Avançar</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </div>
             </div>
           </div>
         )}
-      </div>
 
-      {/* Footer action bar */}
-      <div className="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-        <div className="text-xs text-slate-600 text-center sm:text-left">
-          Total configurado: <strong className="text-slate-900">{currentInput.beneficiaries.length} vidas</strong> em{' '}
-          <strong className="text-slate-900">{currentInput.city || currentInput.state} ({currentInput.state})</strong> ·{' '}
-          <span className="text-teal-700 font-medium">{contractTypeLabel}</span>.
-        </div>
+        {/* ========================================================= */}
+        {/* PASSO 4: RESULTADO RANQUEADO + BUSCADOR + WHATSAPP CTA     */}
+        {/* ========================================================= */}
+        {step === 4 && (
+          <div className="space-y-6 animate-in fade-in duration-200">
+            {/* Header with summary & reset shortcut */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-200">
+              <div>
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <h2 className="text-base sm:text-lg font-bold font-display text-slate-900">
+                    Planos Calculados para o seu Perfil
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {currentInput.beneficiaries.length} vida(s) em{' '}
+                  <strong>{currentInput.city || 'São Paulo'} - {currentInput.state}</strong> ·{' '}
+                  <span className="capitalize">{currentInput.contractType}</span> ·{' '}
+                  <span className="capitalize">{currentInput.accommodation}</span>.
+                </p>
+              </div>
 
-        <button
-          onClick={onSimulate}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl transition-colors shadow-xs min-h-[46px] active:scale-[0.99]"
-        >
-          <span>Atualizar Estimativas & Comparação</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  Editar Vidas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  Mudar Prioridade
+                </button>
+              </div>
+            </div>
+
+            {/* Buscador Rápido de Rede Credenciada */}
+            <div className="p-4 bg-teal-50/50 rounded-2xl border border-teal-200/80 space-y-2">
+              <label className="text-xs font-bold text-teal-950 flex items-center gap-2">
+                <Search className="w-4 h-4 text-teal-700" />
+                <span>Buscador Rápido de Rede Credenciada (Hospitais, Clínicas e Laboratórios)</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={hospitalSearch}
+                  onChange={(e) => setHospitalSearch(e.target.value)}
+                  placeholder="Digite o nome do hospital ou laboratório (ex: Einstein, Samaritano, Fleury, São Luiz, Copa D'Or, Pasteur...)"
+                  className="w-full pl-9 pr-4 py-2.5 bg-white border border-teal-300 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 h-10"
+                />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                {hospitalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setHospitalSearch('')}
+                    className="absolute right-3 top-2.5 text-xs text-slate-400 hover:text-slate-700 font-bold"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-teal-900/80">
+                Filtra na hora os planos que incluem o atendimento ou hospital desejado na sua região.
+              </p>
+            </div>
+
+            {/* Direct WhatsApp Proposal Fast-Capture Box */}
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-900 text-white rounded-3xl border border-emerald-800/60 shadow-lg">
+              <div className="max-w-xl mx-auto space-y-3">
+                <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold">
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Envio Oficial sem Custo ou Compromisso</span>
+                </div>
+                <h3 className="text-base sm:text-lg font-bold font-display text-white">
+                  Receber tabela comparativa detalhada no WhatsApp
+                </h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Confirmação de carências legais, descontos de CNPJ e rede credenciada completa direto no seu celular.
+                </p>
+
+                {leadSubmitted ? (
+                  <div className="p-3 bg-emerald-900/80 border border-emerald-600 rounded-xl text-emerald-200 text-xs flex items-center gap-2 animate-in fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Cotação enviada com sucesso! Uma cópia foi aberta no seu WhatsApp.</span>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) => handleSubmitLeadWhatsApp(e)}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={leadName}
+                      onChange={(e) => setLeadName(e.target.value)}
+                      placeholder="Seu nome"
+                      className="px-3 py-2 bg-slate-800/90 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-400 h-10 min-w-0"
+                    />
+                    <input
+                      type="tel"
+                      required
+                      value={leadPhone}
+                      onChange={(e) => setLeadPhone(e.target.value)}
+                      placeholder="WhatsApp: (11) 98765-4321"
+                      className="px-3 py-2 bg-slate-800/90 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-400 h-10 min-w-0"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSubmittingLead}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors h-10 flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
+                    >
+                      {isSubmittingLead ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Receber no WhatsApp</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+
+            {/* List of Ranked Plans */}
+            <div className="space-y-4 pt-2">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  Exibindo <strong>{calculatedQuotes.length} planos recomendados</strong> ordenados por{' '}
+                  <strong className="text-slate-800">
+                    {selectedPriority === 'menor_preco'
+                      ? 'Menor Mensalidade'
+                      : selectedPriority === 'conforto'
+                      ? 'Conforto e Avaliação ANS'
+                      : selectedPriority === 'sem_copart'
+                      ? 'Sem Coparticipação'
+                      : 'Nacional com Reembolso'}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {calculatedQuotes.slice(0, 6).map((quote, idx) => {
+                  const isBreakdownOpen = expandedPlanBreakdown === quote.planId;
+
+                  return (
+                    <div
+                      key={quote.planId}
+                      className={`p-4 sm:p-5 rounded-2xl border transition-all bg-white flex flex-col justify-between ${
+                        idx === 0
+                          ? 'border-teal-600 ring-2 ring-teal-100 shadow-md'
+                          : 'border-slate-200 hover:border-slate-300 shadow-xs'
+                      }`}
+                    >
+                      <div className="space-y-3">
+                        {/* Header card with operator and tag */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold text-slate-800">
+                                {quote.operatorName}
+                              </span>
+                              <span className="text-[10px] text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded font-mono font-medium">
+                                IDSS {quote.ansScore.toFixed(2)}
+                              </span>
+                              {idx === 0 && (
+                                <span className="text-[10px] font-bold text-white bg-teal-600 px-2 py-0.5 rounded-full">
+                                  Top Escolha
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="font-bold text-base text-slate-900 font-display mt-0.5">
+                              {quote.planName}
+                            </h3>
+                          </div>
+
+                          <div className="text-right">
+                            <span className="text-[10px] text-slate-400 block uppercase font-semibold">
+                              Total Mensal
+                            </span>
+                            <span className="text-lg sm:text-xl font-extrabold text-teal-800 font-mono">
+                              R$ {quote.totalMonthlyPrice.toLocaleString('pt-BR')}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Specs badge row */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                          <span className="px-2 py-0.5 bg-slate-100 rounded-md capitalize font-medium">
+                            {quote.accommodation}
+                          </span>
+                          <span className="px-2 py-0.5 bg-slate-100 rounded-md font-medium">
+                            {quote.copay === 'com_coparticipacao' ? 'Com Copart.' : 'Sem Copart.'}
+                          </span>
+                          <span className="px-2 py-0.5 bg-slate-100 rounded-md capitalize font-medium">
+                            {quote.coverageArea}
+                          </span>
+                          {quote.reimbursementConsultation ? (
+                            <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 rounded-md font-medium">
+                              Reembolso R$ {quote.reimbursementConsultation}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {/* Hospitals snippet */}
+                        <div className="text-xs text-slate-600 space-y-1 pt-1">
+                          <span className="text-[11px] font-semibold text-slate-400 uppercase block">
+                            Hospitais & Centros em Destaque:
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {quote.hospitals.slice(0, 3).map((h) => (
+                              <span
+                                key={h}
+                                className="text-[11px] text-slate-700 bg-slate-50 border border-slate-200/80 px-2 py-0.5 rounded-md"
+                              >
+                                {h}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Expandable Life-by-Life Breakdown */}
+                        {isBreakdownOpen && (
+                          <div className="pt-2 border-t border-slate-100 space-y-1.5 animate-in fade-in">
+                            <span className="text-[11px] font-bold text-slate-700 block">
+                              Detalhamento Vida a Vida:
+                            </span>
+                            <div className="space-y-1">
+                              {quote.perBeneficiaryBreakdown.map((ben) => (
+                                <div
+                                  key={ben.beneficiaryId}
+                                  className="flex items-center justify-between text-xs p-1.5 bg-slate-50 rounded-lg text-slate-700"
+                                >
+                                  <div>
+                                    <span className="font-semibold text-slate-900">{ben.beneficiaryName}</span>
+                                    <span className="text-slate-400"> ({ben.relationship}, {ben.age}a)</span>
+                                  </div>
+                                  <span className="font-mono font-bold text-teal-800">
+                                    R$ {ben.calculatedPrice.toLocaleString('pt-BR')}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card bottom actions */}
+                      <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedPlanBreakdown(isBreakdownOpen ? null : quote.planId)
+                          }
+                          className="text-xs text-slate-500 hover:text-slate-800 font-medium flex items-center gap-1"
+                        >
+                          {isBreakdownOpen ? (
+                            <>
+                              <span>Ocultar detalhes</span>
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              <span>Ver por pessoa</span>
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => handleSubmitLeadWhatsApp(e, quote)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-xs transition-colors active:scale-[0.98]"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>Pedir no WhatsApp</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

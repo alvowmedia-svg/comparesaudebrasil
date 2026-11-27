@@ -330,7 +330,7 @@ export default function App() {
             <QuoteWizard
               currentInput={quoteInput}
               onUpdateInput={setQuoteInput}
-              onSimulate={() => scrollTo('comparador')}
+              onSimulate={() => scrollTo('simulador')}
             />
 
             {/* COMPARISON RESULTS SECTION */}
