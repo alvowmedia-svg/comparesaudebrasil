@@ -204,21 +204,9 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     }
   };
 
-  // Passo 1: Selecionar contratação
+  // Passo 1: Selecionar contratação (avanço imediato em 1 clique sem atrito)
   const handleSelectContractType = (type: ContractType) => {
     updateField('contractType', type);
-    if (type !== 'empresarial') {
-      // Avança direto se não for empresarial
-      setStep(2);
-      scrollToSimulator();
-    }
-  };
-
-  const handleContinueWithCnpj = () => {
-    updateField('contractType', 'empresarial');
-    if (cnpjInput.trim()) {
-      updateField('cnpj', cnpjInput.trim());
-    }
     setStep(2);
     scrollToSimulator();
   };
@@ -377,9 +365,14 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
         ? 'Fatura Fixa Sem Coparticipação'
         : 'Nacional Completo';
 
+    if (cnpjInput.trim()) {
+      updateField('cnpj', cnpjInput.trim());
+    }
+
+    const cleanedCnpj = cnpjInput.trim();
     const modalidadeLabel =
       currentInput.contractType === 'empresarial'
-        ? `Empresarial / MEI${cnpjInput ? ` (CNPJ: ${cnpjInput})` : ' (Sem CNPJ informado na hora)'}`
+        ? `Empresarial / MEI${cleanedCnpj ? ` (CNPJ: ${cleanedCnpj})` : ' (Sem CNPJ informado na hora)'}`
         : currentInput.contractType === 'individual'
         ? 'Individual / Familiar (CPF)'
         : 'Coletivo por Adesão';
@@ -408,7 +401,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
         utm_medium: urlParams.get('utm_medium') || 'web_wizard',
         utm_campaign: urlParams.get('utm_campaign') || undefined,
         status: 'novo',
-        notes: `Simulação Descomplicada: Modalidade: ${modalidadeLabel}. Prioridade: ${priorityLabel}. Pessoas: ${breakdownNotes}.`,
+        notes: `Simulação Descomplicada: Modalidade: ${modalidadeLabel}.${cleanedCnpj ? ` CNPJ informado: ${cleanedCnpj}.` : ''} Prioridade: ${priorityLabel}. Pessoas: ${breakdownNotes}.`,
       });
 
       // Marca como salvo com sucesso!
@@ -581,70 +574,34 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
 
             {/* Cards Grandes e Confortáveis */}
             <div className="space-y-3.5">
-              {/* Opção 1: MEI / CNPJ (Super amigável) */}
+              {/* Opção 1: MEI / CNPJ (Seleção rápida em 1 clique) */}
               <div
-                className={`p-4 sm:p-5 rounded-2xl border-2 transition-all ${
+                onClick={() => handleSelectContractType('empresarial')}
+                className={`group cursor-pointer p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 ${
                   currentInput.contractType === 'empresarial'
-                    ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-200 shadow-sm'
+                    ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-200'
                     : 'border-slate-200 bg-white hover:border-teal-400'
                 }`}
               >
-                <div
-                  onClick={() => handleSelectContractType('empresarial')}
-                  className="cursor-pointer flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center shrink-0">
-                      <Building2 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-sm sm:text-base text-slate-900">
-                          Tenho MEI ou CNPJ
-                        </span>
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                          Até 35% mais barato
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        Válido para MEI (mesmo recente) ou qualquer empresa. Pode ser só para você ou incluir sua família.
-                      </p>
-                    </div>
+                <div className="flex items-start gap-3.5">
+                  <div className="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                    <Building2 className="w-5 h-5" />
                   </div>
-                  <div className="shrink-0 text-teal-700">
-                    <ArrowRight className="w-5 h-5" />
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm sm:text-base text-slate-900">
+                        Tenho MEI ou CNPJ
+                      </span>
+                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
+                        Até 35% mais barato
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      Válido para MEI (mesmo recente) ou qualquer empresa. Pode ser só para você ou incluir sua família.
+                    </p>
                   </div>
                 </div>
-
-                {/* Bloco de CNPJ Descomplicado (quando selecionado) */}
-                {currentInput.contractType === 'empresarial' && (
-                  <div className="mt-4 pt-4 border-t border-teal-200/80 space-y-3 animate-in fade-in">
-                    <div>
-                      <label className="text-xs font-bold text-slate-800 block mb-1">
-                        Tem o número do CNPJ em mãos agora? <span className="text-slate-400 font-normal">(Opcional)</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={cnpjInput}
-                        onChange={(e) => setCnpjInput(formatCnpjMask(e.target.value))}
-                        placeholder="00.000.000/0000-00"
-                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[46px]"
-                      />
-                      <p className="text-[11px] text-slate-500 mt-1.5">
-                        💡 <strong>Não tem o CNPJ agora?</strong> Não se preocupe! Pode continuar normalmente e passar depois para nossa equipe.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleContinueWithCnpj}
-                      className="w-full py-3 px-5 bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 min-h-[48px] active:scale-[0.99]"
-                    >
-                      <span>Continuar com Desconto MEI / CNPJ</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-teal-600 transition-colors shrink-0" />
               </div>
 
               {/* Opção 2: CPF (Individual / Familiar) */}
@@ -1092,6 +1049,22 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* CNPJ exclusivo na etapa final quando selecionado Empresarial/MEI */}
+                  {currentInput.contractType === 'empresarial' && (
+                    <div className="pt-1 animate-in fade-in">
+                      <label className="text-xs font-bold text-slate-700 block mb-1">
+                        CNPJ <span className="text-slate-400 font-normal">(opcional — agiliza a validação do desconto empresarial)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={cnpjInput}
+                        onChange={(e) => setCnpjInput(formatCnpjMask(e.target.value))}
+                        placeholder="00.000.000/0000-00"
+                        className="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[48px]"
+                      />
+                    </div>
+                  )}
 
                   <button
                     type="submit"
