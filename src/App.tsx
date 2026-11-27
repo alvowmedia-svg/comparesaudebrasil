@@ -68,8 +68,21 @@ export default function App() {
     operatorFilter: 'all',
   });
 
-  // Load blog posts on mount
+  // Load blog posts on mount and purge legacy mock posts if present
   useEffect(() => {
+    try {
+      const cached = localStorage.getItem('comparesaude_posts_v1');
+      if (
+        cached &&
+        (cached.includes('post-1') ||
+          cached.includes('post-2') ||
+          cached.includes('Como Reduzir a Mensalidade em até 35% com CNPJ') ||
+          cached.includes('Guia Definitivo da Portabilidade'))
+      ) {
+        localStorage.removeItem('comparesaude_posts_v1');
+      }
+    } catch (_) {}
+
     fetchBlogPosts(true).then((posts) => {
       setBlogPosts(posts);
     });
@@ -86,14 +99,19 @@ export default function App() {
           if (post) {
             setSelectedBlogPost(post);
             setCurrentView('blog-post');
+            fetchBlogPosts(true).then((posts) => setBlogPosts(posts));
             window.scrollTo({ top: 0, behavior: 'smooth' });
             return;
           }
         }
+        setSelectedBlogPost(null);
         setCurrentView('blog');
+        fetchBlogPosts(true).then((posts) => setBlogPosts(posts));
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (hash === '#/blog') {
+        setSelectedBlogPost(null);
         setCurrentView('blog');
+        fetchBlogPosts(true).then((posts) => setBlogPosts(posts));
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (hash === '#/admin') {
         setCurrentView('admin');
@@ -209,8 +227,10 @@ export default function App() {
       setCurrentView('home');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (view === 'blog') {
+      setSelectedBlogPost(null);
       window.location.hash = '#/blog';
       setCurrentView('blog');
+      fetchBlogPosts(true).then((posts) => setBlogPosts(posts));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (view === 'admin') {
       window.location.hash = '#/admin';

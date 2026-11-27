@@ -1,6 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { BlogPost, Lead, LeadStatus, AdminUser, HealthPlanDB, PlanNetworkUnitDB } from '../types/database';
-import { INITIAL_BLOG_POSTS } from '../data/initialBlogPosts';
 
 // Environment variable retrieval with trimming and quote stripping
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/^["']|["']$/g, '');
@@ -617,6 +616,22 @@ export async function deleteNetworkUnit(id: string): Promise<boolean> {
 
 // -------------------------------------------------------------
 // BLOG POSTS API
+// Helper to filter out legacy mock/fake articles from local cache
+const isRealPost = (p: BlogPost): boolean => {
+  if (!p || !p.id) return false;
+  // Discard mock IDs from initial mock data
+  if (p.id.startsWith('post-') && ['post-1', 'post-2', 'post-3', 'post-4'].includes(p.id)) {
+    return false;
+  }
+  // Discard mock titles
+  if (p.title && p.title.includes('Como Reduzir a Mensalidade em até 35% com CNPJ')) {
+    return false;
+  }
+  return true;
+};
+
+// -------------------------------------------------------------
+// BLOG POSTS (Single source of truth in Supabase `blog_posts`)
 // -------------------------------------------------------------
 export async function fetchBlogPosts(onlyPublished: boolean = true): Promise<BlogPost[]> {
   if (isSupabaseConfigured() && supabase) {
@@ -626,49 +641,72 @@ export async function fetchBlogPosts(onlyPublished: boolean = true): Promise<Blo
         query = query.eq('status', 'published');
       }
       const { data, error } = await query;
-      if (!error && data && data.length > 0) {
+      if (!error && Array.isArray(data)) {
+        // Successfully retrieved from Supabase
+        try {
+          localStorage.setItem(STORAGE_KEYS.POSTS, JSON.stringify(data));
+        } catch (_) {}
         return data as BlogPost[];
+      }
+      if (error) {
+        console.warn('Erro ao buscar posts do Supabase:', error.message || error);
       }
     } catch (err) {
       console.warn('Falha ao buscar posts do Supabase:', err);
     }
   }
 
-  // Local storage fallback
+  // Local storage fallback (offline only, never mock posts)
   try {
     const existingStr = localStorage.getItem(STORAGE_KEYS.POSTS);
-    let posts: BlogPost[] = existingStr ? JSON.parse(existingStr) : INITIAL_BLOG_POSTS;
-    if (!existingStr) {
-      localStorage.setItem(STORAGE_KEYS.POSTS, JSON.stringify(INITIAL_BLOG_POSTS));
+    if (existingStr) {
+      const parsed: BlogPost[] = JSON.parse(existingStr);
+      let posts = Array.isArray(parsed) ? parsed.filter(isRealPost) : [];
+      if (onlyPublished) {
+        posts = posts.filter((p) => p.status === 'published');
+      }
+      return posts;
     }
-    if (onlyPublished) {
-      posts = posts.filter((p) => p.status === 'published');
-    }
-    return posts;
   } catch (err) {
-    return onlyPublished ? INITIAL_BLOG_POSTS.filter((p) => p.status === 'published') : INITIAL_BLOG_POSTS;
+    console.warn('Erro ao ler posts do cache local:', err);
   }
+
+  return [];
 }
 
 export async function fetchBlogPostBySlug(slug: string): Promise<BlogPost | null> {
+  const normalizedSlug = slug.trim().toLowerCase();
+
   if (isSupabaseConfigured() && supabase) {
     try {
       const { data, error } = await supabase
         .from('blog_posts')
         .select('*')
-        .eq('slug', slug)
-        .single();
+        .eq('slug', normalizedSlug)
+        .maybeSingle();
+
       if (!error && data) {
         return data as BlogPost;
+      }
+      if (error) {
+        console.warn('Erro ao buscar post por slug no Supabase:', error.message || error);
       }
     } catch (err) {
       console.warn('Falha ao buscar post por slug no Supabase:', err);
     }
   }
 
-  // Local fallback
-  const posts = await fetchBlogPosts(false);
-  return posts.find((p) => p.slug === slug) || null;
+  // Offline fallback (cache only, verifying real posts)
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.POSTS);
+    if (existingStr) {
+      const posts: BlogPost[] = JSON.parse(existingStr);
+      const found = posts.filter(isRealPost).find((p) => p.slug?.toLowerCase() === normalizedSlug);
+      return found || null;
+    }
+  } catch (_) {}
+
+  return null;
 }
 
 export async function saveBlogPost(postData: Partial<BlogPost> & { title: string; content: string }): Promise<BlogPost> {
@@ -711,11 +749,17 @@ export async function saveBlogPost(postData: Partial<BlogPost> & { title: string
   if (isSupabaseConfigured() && supabase) {
     try {
       if (isEditing) {
-        const { data, error } = await supabase.from('blog_posts').update(post).eq('id', post.id).select().single();
-        if (!error && data) return data as BlogPost;
+        const { data, error } = await supabase.from('blog_posts').update(post).eq('id', post.id).select().maybeSingle();
+        if (!error && data) {
+          updateLocalPostCache(data as BlogPost);
+          return data as BlogPost;
+        }
       } else {
-        const { data, error } = await supabase.from('blog_posts').insert([post]).select().single();
-        if (!error && data) return data as BlogPost;
+        const { data, error } = await supabase.from('blog_posts').insert([post]).select().maybeSingle();
+        if (!error && data) {
+          updateLocalPostCache(data as BlogPost);
+          return data as BlogPost;
+        }
       }
     } catch (err) {
       console.warn('Erro ao salvar post no Supabase, salvando localmente:', err);
@@ -723,9 +767,14 @@ export async function saveBlogPost(postData: Partial<BlogPost> & { title: string
   }
 
   // Local fallback
+  updateLocalPostCache(post);
+  return post;
+}
+
+function updateLocalPostCache(post: BlogPost) {
   try {
     const existingStr = localStorage.getItem(STORAGE_KEYS.POSTS);
-    const posts: BlogPost[] = existingStr ? JSON.parse(existingStr) : [...INITIAL_BLOG_POSTS];
+    const posts: BlogPost[] = existingStr ? JSON.parse(existingStr).filter(isRealPost) : [];
     const index = posts.findIndex((p) => p.id === post.id);
     let updated: BlogPost[];
     if (index >= 0) {
@@ -736,10 +785,8 @@ export async function saveBlogPost(postData: Partial<BlogPost> & { title: string
     }
     localStorage.setItem(STORAGE_KEYS.POSTS, JSON.stringify(updated));
   } catch (err) {
-    console.error('Erro ao salvar post no localStorage:', err);
+    console.error('Erro ao atualizar cache local de posts:', err);
   }
-
-  return post;
 }
 
 export async function deleteBlogPost(id: string): Promise<boolean> {

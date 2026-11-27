@@ -202,18 +202,26 @@ export const BlogList: React.FC<BlogListProps> = ({ posts, onSelectPost, onGoToS
         </div>
       ) : !featuredPost ? (
         <div className="p-12 bg-white rounded-2xl border border-slate-200 text-center space-y-3">
-          <BookOpen className="w-8 h-8 text-slate-400 mx-auto" />
-          <h3 className="text-base font-bold text-slate-800">Nenhum artigo encontrado</h3>
-          <p className="text-xs text-slate-500">Tente buscar por outro termo ou limpe os filtros de categoria.</p>
-          <button
-            onClick={() => {
-              setSearchTerm('');
-              setSelectedCategory('all');
-            }}
-            className="px-4 py-2 text-xs font-semibold text-teal-700 bg-teal-50 rounded-lg hover:bg-teal-100"
-          >
-            Ver todos os artigos
-          </button>
+          <BookOpen className="w-10 h-10 text-teal-600 mx-auto" />
+          <h3 className="text-base sm:text-lg font-bold text-slate-800">
+            {posts.length === 0 ? 'Nenhum artigo publicado ainda' : 'Nenhum artigo encontrado'}
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+            {posts.length === 0
+              ? 'Novos artigos e análises sobre planos de saúde estão sendo publicados diretamente pelo nosso painel editorial.'
+              : 'Tente buscar por outro termo ou limpe os filtros de categoria.'}
+          </p>
+          {posts.length > 0 && (
+            <button
+              onClick={() => {
+                setSearchTerm('');
+                setSelectedCategory('all');
+              }}
+              className="px-4 py-2 text-xs font-semibold text-teal-700 bg-teal-50 rounded-lg hover:bg-teal-100 transition-colors"
+            >
+              Ver todos os artigos
+            </button>
+          )}
         </div>
       ) : null}
 
