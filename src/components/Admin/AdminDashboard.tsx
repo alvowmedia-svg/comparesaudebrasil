@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { BlogPost, Lead, AdminUser } from '../../types/database';
+import { BlogPost, Lead, AdminUser, HealthPlanDB } from '../../types/database';
 import {
   fetchLeads,
   fetchBlogPosts,
+  fetchHealthPlans,
   adminLogin,
   adminLogout,
   getAdminSession,
@@ -10,6 +11,7 @@ import {
 } from '../../services/supabase';
 import { LeadsManager } from './LeadsManager';
 import { AdminBlogManager } from './AdminBlogManager';
+import { HealthPlansManager } from './HealthPlansManager';
 import {
   Users,
   BookOpen,
@@ -35,7 +37,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onPreviewPublicPost,
 }) => {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(getAdminSession());
-  const [activeTab, setActiveTab] = useState<'leads' | 'blog' | 'supabase'>('leads');
+  const [activeTab, setActiveTab] = useState<'leads' | 'blog' | 'plans' | 'supabase'>('leads');
 
   // Login form state
   const [loginEmail, setLoginEmail] = useState('admin@comparesaude.com.br');
@@ -46,6 +48,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Data state
   const [leads, setLeads] = useState<Lead[]>([]);
   const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [plans, setPlans] = useState<HealthPlanDB[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
   const supabaseStatus = getSupabaseStatus();
@@ -54,9 +57,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const loadDashboardData = async () => {
     setIsLoadingData(true);
     try {
-      const [leadsData, postsData] = await Promise.all([fetchLeads(), fetchBlogPosts(false)]);
+      const [leadsData, postsData, plansData] = await Promise.all([
+        fetchLeads(),
+        fetchBlogPosts(false),
+        fetchHealthPlans(false),
+      ]);
       setLeads(leadsData);
       setPosts(postsData);
+      setPlans(plansData);
     } catch (err) {
       console.error('Erro ao carregar dados do painel:', err);
     } finally {
@@ -188,10 +196,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           {/* Quick tab switcher on desktop */}
-          <nav className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-xl text-xs font-semibold">
+          <nav className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-xl text-xs font-semibold overflow-x-auto no-scrollbar">
             <button
               onClick={() => setActiveTab('leads')}
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'leads' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -199,8 +207,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>Leads ({leads.length})</span>
             </button>
             <button
+              onClick={() => setActiveTab('plans')}
+              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'plans' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Planos ({plans.length})</span>
+            </button>
+            <button
               onClick={() => setActiveTab('blog')}
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'blog' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -209,7 +226,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('supabase')}
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'supabase' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -245,7 +262,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="flex items-center gap-2.5">
               <Database className="w-5 h-5 text-teal-600 shrink-0" />
               <div>
-                <strong>Modo Híbrido Ativo:</strong> Seus leads e artigos estão sendo persistidos com segurança localmente.
+                <strong>Modo Híbrido Ativo:</strong> Seus leads, planos e artigos estão sendo persistidos com segurança localmente.
                 Para sincronização em nuvem e multiusuário, conecte seu Supabase no arquivo <code>.env</code>.
               </div>
             </div>
@@ -263,7 +280,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <LeadsManager leads={leads} onRefreshLeads={loadDashboardData} />
         )}
 
-        {/* Tab 2: Blog */}
+        {/* Tab 2: Health Plans */}
+        {activeTab === 'plans' && (
+          <HealthPlansManager plans={plans} onRefreshPlans={loadDashboardData} />
+        )}
+
+        {/* Tab 3: Blog */}
         {activeTab === 'blog' && (
           <AdminBlogManager
             posts={posts}
@@ -272,7 +294,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
         )}
 
-        {/* Tab 3: Supabase Config & Schema */}
+        {/* Tab 4: Supabase Config & Schema */}
         {activeTab === 'supabase' && (
           <div className="space-y-6">
             <div className="p-6 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-4">
@@ -285,7 +307,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Status da Integração com o Supabase
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Conexão segura para banco PostgreSQL e armazenamento de imagens
+                    Tabelas <code>leads</code>, <code>blog_posts</code>, <code>health_plans</code> e <code>plan_network_units</code>
                   </p>
                 </div>
               </div>
@@ -325,13 +347,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Acesse seu projeto no <a href="https://supabase.com" target="_blank" rel="noopener noreferrer" className="text-teal-700 underline font-semibold">painel do Supabase</a>.
                   </li>
                   <li>
-                    Vá até <strong>SQL Editor</strong> e cole o conteúdo do arquivo <code>supabase/schema.sql</code> para criar automaticamente as tabelas <code>leads</code>, <code>blog_posts</code>, políticas RLS e o bucket <code>blog-covers</code>.
+                    Vá até <strong>SQL Editor</strong> e execute o script contido em <code>supabase/schema.sql</code>. Ele cria todas as 4 tabelas relacionais, as 10 faixas em JSONB, as unidades da rede credenciada, políticas de segurança RLS e o bucket <code>blog-covers</code>.
                   </li>
                   <li>
                     Vá em <strong>Project Settings › API</strong> e copie a <strong>Project URL</strong> e a <strong>anon public key</strong>.
                   </li>
                   <li>
-                    Adicione ao seu arquivo <code>.env</code> ou variáveis de produção da Hostinger:
+                    Insira as variáveis no seu arquivo <code>.env</code> ou nas variáveis de ambiente da Hostinger:
                     <pre className="p-3 bg-slate-900 text-teal-300 font-mono text-xs rounded-xl mt-2 select-all">
 {`VITE_SUPABASE_URL="https://seu-id.supabase.co"
 VITE_SUPABASE_ANON_KEY="sua-chave-anon-aqui"`}

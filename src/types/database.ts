@@ -58,3 +58,35 @@ export interface AdminUser {
   email: string;
   role: 'admin' | 'editor';
 }
+
+export interface HealthPlanDB {
+  id: string;
+  operator_name: string;
+  plan_name: string;
+  contract_type: 'empresarial' | 'adesao' | 'individual';
+  accommodation: 'enfermaria' | 'apartamento';
+  copay: 'com_coparticipacao' | 'sem_coparticipacao';
+  coverage_scope: 'regional' | 'estadual' | 'nacional';
+  has_reimbursement: boolean;
+  served_states: string[];
+  served_cities: string[];
+  age_prices: Record<string, number>; // {"00-18": 250.00, "19-23": 310.00, ..., "59+": 1490.00}
+  highlights: string[];
+  priority_tags: string[];
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PlanNetworkUnitDB {
+  id: string;
+  plan_id?: string;
+  operator_name: string;
+  unit_name: string;
+  unit_type: 'hospital' | 'clinica' | 'laboratorio';
+  services: string[];
+  neighborhood?: string;
+  city: string;
+  state_uf: string;
+  created_at?: string;
+}

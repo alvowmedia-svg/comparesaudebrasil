@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { BlogPost, Lead, LeadStatus, AdminUser } from '../types/database';
+import { BlogPost, Lead, LeadStatus, AdminUser, HealthPlanDB, PlanNetworkUnitDB } from '../types/database';
 import { INITIAL_BLOG_POSTS } from '../data/initialBlogPosts';
 
 // Environment variable retrieval
@@ -32,6 +32,166 @@ const STORAGE_KEYS = {
   LEADS: 'comparesaude_leads_v1',
   POSTS: 'comparesaude_posts_v1',
   ADMIN_SESSION: 'comparesaude_admin_session_v1',
+  HEALTH_PLANS: 'comparesaude_health_plans_v1',
+  NETWORK_UNITS: 'comparesaude_network_units_v1',
+};
+
+// Initial health plans seed in local storage
+const getInitialHealthPlans = (): HealthPlanDB[] => {
+  return [
+    {
+      id: 'a1b2c3d4-0001-4000-8000-000000000001',
+      operator_name: 'Porto Saúde',
+      plan_name: 'Porto Saúde Prata Mais',
+      contract_type: 'empresarial',
+      accommodation: 'apartamento',
+      copay: 'com_coparticipacao',
+      coverage_scope: 'nacional',
+      has_reimbursement: true,
+      served_states: ['SP', 'RJ', 'MG', 'PR', 'RS', 'DF'],
+      served_cities: ['São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Curitiba', 'Porto Alegre', 'Brasília'],
+      age_prices: {
+        '00-18': 285.0,
+        '19-23': 328.0,
+        '24-28': 376.0,
+        '29-33': 441.0,
+        '34-38': 518.0,
+        '39-43': 632.0,
+        '44-48': 798.0,
+        '49-53': 1012.0,
+        '54-58': 1268.0,
+        '59+': 1667.0,
+      },
+      highlights: [
+        'Ampla rede credenciada com hospitais de ponta',
+        'Reembolso de consultas em até 48h',
+        'Telemedicina Albert Einstein 24h',
+        'Descontos de até 30% em farmácias conveniadas',
+      ],
+      priority_tags: ['custo_beneficio', 'mais_cotado'],
+      is_active: true,
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'a1b2c3d4-0002-4000-8000-000000000002',
+      operator_name: 'Bradesco Saúde',
+      plan_name: 'Bradesco Saúde Efetivo Plus',
+      contract_type: 'empresarial',
+      accommodation: 'apartamento',
+      copay: 'com_coparticipacao',
+      coverage_scope: 'nacional',
+      has_reimbursement: true,
+      served_states: ['SP', 'RJ', 'MG', 'PR', 'SC', 'RS', 'BA', 'PE', 'DF'],
+      served_cities: ['São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Salvador', 'Recife', 'Brasília'],
+      age_prices: {
+        '00-18': 298.0,
+        '19-23': 342.0,
+        '24-28': 393.0,
+        '29-33': 461.0,
+        '34-38': 542.0,
+        '39-43': 661.0,
+        '44-48': 834.0,
+        '49-53': 1058.0,
+        '54-58': 1326.0,
+        '59+': 1743.0,
+      },
+      highlights: [
+        'Rede D\'Or, BP Mirante e Nove de Julho',
+        'Líder nacional em satisfação atuarial',
+        'Reembolso para todas as especialidades médicas',
+        'Acesso aos laboratórios Fleury e Delboni',
+      ],
+      priority_tags: ['rede_premium', 'alta_reputacao'],
+      is_active: true,
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'a1b2c3d4-0003-4000-8000-000000000003',
+      operator_name: 'Amil Saúde',
+      plan_name: 'Amil Fácil S80 SP/RJ',
+      contract_type: 'empresarial',
+      accommodation: 'enfermaria',
+      copay: 'com_coparticipacao',
+      coverage_scope: 'regional',
+      has_reimbursement: false,
+      served_states: ['SP', 'RJ'],
+      served_cities: ['São Paulo', 'Campinas', 'Rio de Janeiro', 'Niterói'],
+      age_prices: {
+        '00-18': 178.0,
+        '19-23': 204.0,
+        '24-28': 235.0,
+        '29-33': 275.0,
+        '34-38': 324.0,
+        '39-43': 395.0,
+        '44-48': 498.0,
+        '49-53': 632.0,
+        '54-58': 792.0,
+        '59+': 1041.0,
+      },
+      highlights: [
+        'Excelente custo-benefício para cidades estratégicas',
+        'Acesso ilimitado ao Amil Espaço Saúde',
+        'Telemedicina Amil 24h sem carência',
+      ],
+      priority_tags: ['economico', 'melhor_preco'],
+      is_active: true,
+      created_at: new Date().toISOString(),
+    },
+  ];
+};
+
+// Initial network units seed
+const getInitialNetworkUnits = (): PlanNetworkUnitDB[] => {
+  return [
+    {
+      id: 'net-1',
+      plan_id: 'a1b2c3d4-0001-4000-8000-000000000001',
+      operator_name: 'Porto Saúde',
+      unit_name: 'Hospital Alemão Oswaldo Cruz',
+      unit_type: 'hospital',
+      services: ['Pronto-Socorro', 'Internação', 'Maternidade', 'UTI'],
+      neighborhood: 'Paraíso',
+      city: 'São Paulo',
+      state_uf: 'SP',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'net-2',
+      plan_id: 'a1b2c3d4-0001-4000-8000-000000000001',
+      operator_name: 'Porto Saúde',
+      unit_name: 'Hospital Copa Star',
+      unit_type: 'hospital',
+      services: ['Pronto-Socorro', 'Cirurgia Cardíaca', 'Internação VIP'],
+      neighborhood: 'Copacabana',
+      city: 'Rio de Janeiro',
+      state_uf: 'RJ',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'net-3',
+      plan_id: 'a1b2c3d4-0002-4000-8000-000000000002',
+      operator_name: 'Bradesco Saúde',
+      unit_name: 'Hospital Nove de Julho',
+      unit_type: 'hospital',
+      services: ['Pronto-Socorro 24h', 'Centro Cirúrgico Robótico', 'Internação'],
+      neighborhood: 'Cerqueira César',
+      city: 'São Paulo',
+      state_uf: 'SP',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'net-4',
+      plan_id: 'a1b2c3d4-0002-4000-8000-000000000002',
+      operator_name: 'Bradesco Saúde',
+      unit_name: 'Hospital Barra D\'Or',
+      unit_type: 'hospital',
+      services: ['Pronto-Socorro Adulto e Pediátrico', 'Maternidade', 'UTI Neonatal'],
+      neighborhood: 'Barra da Tijuca',
+      city: 'Rio de Janeiro',
+      state_uf: 'RJ',
+      created_at: new Date().toISOString(),
+    },
+  ];
 };
 
 // Helper for initial leads seed in local storage
@@ -50,7 +210,7 @@ const getInitialLeads = (): Lead[] => {
       accommodation: 'apartamento',
       copay: 'com_coparticipacao',
       plan_id: 'bradesco-efetivo',
-      plan_name: 'Bradesco Saúde Efetivo',
+      plan_name: 'Bradesco Saúde Efetivo Plus',
       operator_name: 'Bradesco Saúde',
       estimated_price: 1845,
       price_range_min: 1720,
@@ -224,6 +384,226 @@ export async function deleteLead(id: string): Promise<boolean> {
   } catch (err) {
     console.error('Erro ao deletar lead localmente:', err);
   }
+  return false;
+}
+
+// -------------------------------------------------------------
+// HEALTH PLANS API (public.health_plans)
+// -------------------------------------------------------------
+export async function fetchHealthPlans(onlyActive: boolean = true): Promise<HealthPlanDB[]> {
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      let query = supabase.from('health_plans').select('*').order('created_at', { ascending: false });
+      if (onlyActive) {
+        query = query.eq('is_active', true);
+      }
+      const { data, error } = await query;
+      if (!error && data && data.length > 0) {
+        return data as HealthPlanDB[];
+      }
+    } catch (err) {
+      console.warn('Falha ao buscar planos de saúde do Supabase:', err);
+    }
+  }
+
+  // Local storage fallback
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.HEALTH_PLANS);
+    let plans: HealthPlanDB[] = existingStr ? JSON.parse(existingStr) : getInitialHealthPlans();
+    if (!existingStr) {
+      localStorage.setItem(STORAGE_KEYS.HEALTH_PLANS, JSON.stringify(getInitialHealthPlans()));
+    }
+    if (onlyActive) {
+      plans = plans.filter((p) => p.is_active);
+    }
+    return plans;
+  } catch (err) {
+    return getInitialHealthPlans();
+  }
+}
+
+export async function saveHealthPlan(
+  planData: Partial<HealthPlanDB> & { operator_name: string; plan_name: string; age_prices: Record<string, number> }
+): Promise<HealthPlanDB> {
+  const isEditing = Boolean(planData.id);
+  const now = new Date().toISOString();
+
+  const plan: HealthPlanDB = {
+    id: planData.id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `plan-${Date.now()}`),
+    operator_name: planData.operator_name,
+    plan_name: planData.plan_name,
+    contract_type: planData.contract_type || 'empresarial',
+    accommodation: planData.accommodation || 'apartamento',
+    copay: planData.copay || 'com_coparticipacao',
+    coverage_scope: planData.coverage_scope || 'nacional',
+    has_reimbursement: planData.has_reimbursement ?? true,
+    served_states: planData.served_states || ['SP', 'RJ'],
+    served_cities: planData.served_cities || [],
+    age_prices: planData.age_prices,
+    highlights: planData.highlights || ['Ampla cobertura regional e nacional', 'Telemedicina 24h'],
+    priority_tags: planData.priority_tags || ['custo_beneficio'],
+    is_active: planData.is_active ?? true,
+    created_at: planData.created_at || now,
+    updated_at: now,
+  };
+
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      if (isEditing) {
+        const { data, error } = await supabase.from('health_plans').update(plan).eq('id', plan.id).select().single();
+        if (!error && data) return data as HealthPlanDB;
+      } else {
+        const { data, error } = await supabase.from('health_plans').insert([plan]).select().single();
+        if (!error && data) return data as HealthPlanDB;
+      }
+    } catch (err) {
+      console.warn('Erro ao salvar plano no Supabase, salvando localmente:', err);
+    }
+  }
+
+  // Local fallback
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.HEALTH_PLANS);
+    const plans: HealthPlanDB[] = existingStr ? JSON.parse(existingStr) : getInitialHealthPlans();
+    const index = plans.findIndex((p) => p.id === plan.id);
+    let updated: HealthPlanDB[];
+    if (index >= 0) {
+      updated = [...plans];
+      updated[index] = plan;
+    } else {
+      updated = [plan, ...plans];
+    }
+    localStorage.setItem(STORAGE_KEYS.HEALTH_PLANS, JSON.stringify(updated));
+  } catch (err) {
+    console.error('Erro ao salvar plano localmente:', err);
+  }
+
+  return plan;
+}
+
+export async function deleteHealthPlan(id: string): Promise<boolean> {
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      const { error } = await supabase.from('health_plans').delete().eq('id', id);
+      if (!error) return true;
+    } catch (err) {
+      console.warn('Falha ao excluir plano no Supabase:', err);
+    }
+  }
+
+  // Local fallback
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.HEALTH_PLANS);
+    if (existingStr) {
+      const plans: HealthPlanDB[] = JSON.parse(existingStr);
+      const filtered = plans.filter((p) => p.id !== id);
+      localStorage.setItem(STORAGE_KEYS.HEALTH_PLANS, JSON.stringify(filtered));
+      return true;
+    }
+  } catch (err) {}
+  return false;
+}
+
+// -------------------------------------------------------------
+// PLAN NETWORK UNITS API (public.plan_network_units)
+// -------------------------------------------------------------
+export async function fetchNetworkUnits(city?: string, stateUf?: string): Promise<PlanNetworkUnitDB[]> {
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      let query = supabase.from('plan_network_units').select('*').order('unit_name', { ascending: true });
+      if (city) query = query.ilike('city', `%${city}%`);
+      if (stateUf) query = query.eq('state_uf', stateUf);
+      const { data, error } = await query;
+      if (!error && data && data.length > 0) {
+        return data as PlanNetworkUnitDB[];
+      }
+    } catch (err) {
+      console.warn('Falha ao buscar rede credenciada do Supabase:', err);
+    }
+  }
+
+  // Local storage fallback
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.NETWORK_UNITS);
+    let units: PlanNetworkUnitDB[] = existingStr ? JSON.parse(existingStr) : getInitialNetworkUnits();
+    if (!existingStr) {
+      localStorage.setItem(STORAGE_KEYS.NETWORK_UNITS, JSON.stringify(getInitialNetworkUnits()));
+    }
+    if (stateUf) units = units.filter((u) => u.state_uf === stateUf);
+    if (city) units = units.filter((u) => u.city.toLowerCase().includes(city.toLowerCase()));
+    return units;
+  } catch (err) {
+    return getInitialNetworkUnits();
+  }
+}
+
+export async function saveNetworkUnit(
+  unitData: Partial<PlanNetworkUnitDB> & { operator_name: string; unit_name: string; city: string; state_uf: string }
+): Promise<PlanNetworkUnitDB> {
+  const isEditing = Boolean(unitData.id);
+  const unit: PlanNetworkUnitDB = {
+    id: unitData.id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `unit-${Date.now()}`),
+    plan_id: unitData.plan_id,
+    operator_name: unitData.operator_name,
+    unit_name: unitData.unit_name,
+    unit_type: unitData.unit_type || 'hospital',
+    services: unitData.services || ['Pronto-Socorro', 'Internação'],
+    neighborhood: unitData.neighborhood,
+    city: unitData.city,
+    state_uf: unitData.state_uf,
+    created_at: unitData.created_at || new Date().toISOString(),
+  };
+
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      if (isEditing) {
+        const { data, error } = await supabase.from('plan_network_units').update(unit).eq('id', unit.id).select().single();
+        if (!error && data) return data as PlanNetworkUnitDB;
+      } else {
+        const { data, error } = await supabase.from('plan_network_units').insert([unit]).select().single();
+        if (!error && data) return data as PlanNetworkUnitDB;
+      }
+    } catch (err) {
+      console.warn('Erro ao salvar unidade no Supabase, salvando localmente:', err);
+    }
+  }
+
+  // Local fallback
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.NETWORK_UNITS);
+    const units: PlanNetworkUnitDB[] = existingStr ? JSON.parse(existingStr) : getInitialNetworkUnits();
+    const index = units.findIndex((u) => u.id === unit.id);
+    let updated: PlanNetworkUnitDB[];
+    if (index >= 0) {
+      updated = [...units];
+      updated[index] = unit;
+    } else {
+      updated = [unit, ...units];
+    }
+    localStorage.setItem(STORAGE_KEYS.NETWORK_UNITS, JSON.stringify(updated));
+  } catch (err) {}
+
+  return unit;
+}
+
+export async function deleteNetworkUnit(id: string): Promise<boolean> {
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      const { error } = await supabase.from('plan_network_units').delete().eq('id', id);
+      if (!error) return true;
+    } catch (err) {}
+  }
+
+  // Local fallback
+  try {
+    const existingStr = localStorage.getItem(STORAGE_KEYS.NETWORK_UNITS);
+    if (existingStr) {
+      const units: PlanNetworkUnitDB[] = JSON.parse(existingStr);
+      const filtered = units.filter((u) => u.id !== id);
+      localStorage.setItem(STORAGE_KEYS.NETWORK_UNITS, JSON.stringify(filtered));
+      return true;
+    }
+  } catch (err) {}
   return false;
 }
 
@@ -443,7 +823,6 @@ export async function adminLogin(
   }
 
   // 2. Master Administrative Credential for instant testing & access
-  // Allows testing immediately without waiting for Supabase Auth configuration
   if (
     (cleanEmail === 'admin@comparesaude.com.br' && pass === 'admin2026') ||
     (cleanEmail === 'contato@comparesaudebrasil.com.br' && pass === 'saude2026') ||
