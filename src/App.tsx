@@ -59,9 +59,9 @@ export default function App() {
     copay: 'com_coparticipacao',
     coverageArea: 'nacional',
     beneficiaries: [
-      { id: 'ben-1', name: 'Titular (Você)', relationship: 'titular', age: 34, ageBracket: '34-38' },
-      { id: 'ben-2', name: 'Cônjuge', relationship: 'conjuge', age: 32, ageBracket: '29-33' },
-      { id: 'ben-3', name: 'Filho(a)', relationship: 'filho', age: 4, ageBracket: '00-18' },
+      { id: 'ben-1', name: 'Titular (Você)', relationship: 'Titular', age: 34, ageBracket: '34-38' },
+      { id: 'ben-2', name: 'Cônjuge', relationship: 'Cônjuge / Companheiro(a)', age: 32, ageBracket: '29-33' },
+      { id: 'ben-3', name: 'Filho(a)', relationship: 'Filho(a)', age: 4, ageBracket: '00-18' },
     ],
     selectedHospitals: [],
     operatorFilter: 'all',

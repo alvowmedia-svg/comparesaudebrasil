@@ -43,7 +43,7 @@ export const ExportSummaryModal: React.FC<ExportSummaryModalProps> = ({
 ${quote.perBeneficiaryBreakdown
   .map(
     (b) =>
-      `- ${b.beneficiaryName}: ${b.age} anos (${getAnsAgeBracketLabel(b.ageBracket)}) -> R$ ${b.calculatedPrice.toLocaleString('pt-BR')}`
+      `- ${b.beneficiaryName} [${b.relationship || 'Titular'}]: ${b.age} anos (${getAnsAgeBracketLabel(b.ageBracket)}) -> R$ ${b.calculatedPrice.toLocaleString('pt-BR')}`
   )
   .join('\n')}
 
@@ -88,8 +88,12 @@ _Gerado via ComparaSaúde Brasil em ${new Date().toLocaleDateString('pt-BR')}_`;
       const utmCampaign = urlParams.get('utm_campaign') || undefined;
 
       const ageSummary = quote.perBeneficiaryBreakdown
-        .map((b) => `${b.beneficiaryName}: ${b.age}a (${b.ageBracket})`)
+        .map((b) => `${b.beneficiaryName} (${b.relationship || 'Titular'}): ${b.age}a [${b.ageBracket}]`)
         .join(', ');
+
+      const breakdownNotes = quote.perBeneficiaryBreakdown
+        .map((b) => `${b.beneficiaryName} - ${b.relationship || 'Titular'} (${b.age} anos, ${b.ageBracket}): R$ ${b.calculatedPrice.toLocaleString('pt-BR')}`)
+        .join('; ');
 
       await saveLead({
         name: leadName.trim(),
@@ -112,7 +116,7 @@ _Gerado via ComparaSaúde Brasil em ${new Date().toLocaleDateString('pt-BR')}_`;
         utm_medium: utmMedium,
         utm_campaign: utmCampaign,
         status: 'novo',
-        notes: `Simulação realizada para ${input.beneficiaries.length} vida(s) em ${input.city}/${input.state}. Acomodação: ${quote.accommodation}. Coparticipação: ${quote.copay}.`,
+        notes: `Simulação para ${input.beneficiaries.length} vida(s) em ${input.city}/${input.state}. Acomodação: ${quote.accommodation}. Coparticipação: ${quote.copay}. Vidas: [${breakdownNotes}].`,
       });
 
       setSubmitted(true);

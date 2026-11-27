@@ -21,7 +21,7 @@ export type AnsAgeBracket =
 export interface Beneficiary {
   id: string;
   name: string;
-  relationship: 'titular' | 'conjuge' | 'filho' | 'pais' | 'outro';
+  relationship: string;
   age: number;
   ageBracket: AnsAgeBracket;
 }
