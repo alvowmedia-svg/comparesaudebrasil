@@ -8,6 +8,7 @@ import {
   adminLogout,
   getAdminSession,
   getSupabaseStatus,
+  supabase,
 } from '../../services/supabase';
 import { LeadsManager } from './LeadsManager';
 import { AdminBlogManager } from './AdminBlogManager';
@@ -25,6 +26,7 @@ import {
   ArrowRight,
   Activity,
   Layers,
+  Loader2,
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -36,12 +38,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onGoToSite,
   onPreviewPublicPost,
 }) => {
-  const [adminUser, setAdminUser] = useState<AdminUser | null>(getAdminSession());
+  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState<'leads' | 'blog' | 'plans' | 'supabase'>('leads');
 
-  // Login form state
-  const [loginEmail, setLoginEmail] = useState('admin@comparesaude.com.br');
-  const [loginPassword, setLoginPassword] = useState('admin2026');
+  // Login form state (strictly empty by default - no hardcoded credentials)
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
@@ -52,6 +55,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isLoadingData, setIsLoadingData] = useState(false);
 
   const supabaseStatus = getSupabaseStatus();
+
+  // Validate active session via Supabase Auth and subscribe to state changes
+  useEffect(() => {
+    let isMounted = true;
+
+    // Check active session on mount
+    getAdminSession().then((user) => {
+      if (isMounted) {
+        setAdminUser(user);
+        setIsCheckingAuth(false);
+      }
+    });
+
+    // Listen for auth state changes (login, logout, token refresh)
+    if (supabase) {
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (isMounted) {
+          if (session?.user) {
+            setAdminUser({
+              email: session.user.email || '',
+              role: 'admin',
+            });
+          } else {
+            setAdminUser(null);
+          }
+        }
+      });
+
+      return () => {
+        isMounted = false;
+        subscription.unsubscribe();
+      };
+    }
+  }, []);
 
   // Load data when authenticated
   const loadDashboardData = async () => {
@@ -88,15 +127,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (result.success && result.user) {
       setAdminUser(result.user);
+      setLoginPassword('');
     } else {
-      setLoginError(result.error || 'Credenciais inválidas.');
+      setLoginError(result.error || 'E-mail ou senha inválidos.');
     }
   };
 
-  const handleLogout = () => {
-    adminLogout();
+  const handleLogout = async () => {
+    await adminLogout();
     setAdminUser(null);
+    setLoginEmail('');
+    setLoginPassword('');
   };
+
+  // Checking initial auth status
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3 text-slate-300">
+          <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
+          <span className="text-xs text-slate-400">Verificando sessão segura...</span>
+        </div>
+      </div>
+    );
+  }
 
   // If not logged in, render Admin Login screen
   if (!adminUser) {
@@ -130,6 +184,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <input
                 type="email"
                 required
+                autoComplete="email"
+                placeholder="seu-email@dominio.com.br"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 min-h-[44px]"
@@ -143,6 +199,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <input
                 type="password"
                 required
+                autoComplete="current-password"
+                placeholder="••••••••"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 min-h-[44px]"
@@ -155,7 +213,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="w-full py-3.5 px-4 bg-teal-600 hover:bg-teal-700 disabled:bg-teal-400 text-white font-semibold rounded-xl text-xs shadow-md transition-colors flex items-center justify-center gap-2 min-h-[46px]"
             >
               <Lock className="w-4 h-4" />
-              <span>{isLoggingIn ? 'Autenticando...' : 'Entrar no Painel'}</span>
+              <span>{isLoggingIn ? 'Autenticando via Supabase...' : 'Entrar no Painel'}</span>
             </button>
 
             <div className="pt-2 text-center">

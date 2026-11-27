@@ -794,7 +794,7 @@ export async function uploadBlogCoverImage(file: File): Promise<string> {
 }
 
 // -------------------------------------------------------------
-// AUTHENTICATION HELPER
+// AUTHENTICATION HELPER (EXCLUSIVE VIA SUPABASE AUTH)
 // -------------------------------------------------------------
 export async function adminLogin(
   email: string,
@@ -802,59 +802,63 @@ export async function adminLogin(
 ): Promise<{ success: boolean; user?: AdminUser; error?: string }> {
   const cleanEmail = email.trim().toLowerCase();
 
-  // 1. Try Supabase Auth if configured
-  if (isSupabaseConfigured() && supabase) {
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password: pass,
-      });
-      if (!error && data?.user) {
-        const adminUser: AdminUser = {
-          email: data.user.email || cleanEmail,
-          role: 'admin',
-        };
-        localStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, JSON.stringify(adminUser));
-        return { success: true, user: adminUser };
-      }
-    } catch (err) {
-      console.warn('Supabase Auth falhou, verificando credencial administrativa mestre...');
-    }
+  if (!isSupabaseConfigured() || !supabase) {
+    return {
+      success: false,
+      error: 'Serviço de autenticação não configurado no Supabase.',
+    };
   }
 
-  // 2. Master Administrative Credential for instant testing & access
-  if (
-    (cleanEmail === 'admin@comparesaude.com.br' && pass === 'admin2026') ||
-    (cleanEmail === 'contato@comparesaudebrasil.com.br' && pass === 'saude2026') ||
-    (pass === 'admin2026' && cleanEmail.includes('@'))
-  ) {
-    const adminUser: AdminUser = {
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
+      password: pass,
+    });
+
+    if (error || !data?.user) {
+      return {
+        success: false,
+        error: 'E-mail ou senha inválidos.',
+      };
+    }
+
+    const adminUser: AdminUser = {
+      email: data.user.email || cleanEmail,
       role: 'admin',
     };
-    localStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, JSON.stringify(adminUser));
     return { success: true, user: adminUser };
+  } catch (err) {
+    return {
+      success: false,
+      error: 'E-mail ou senha inválidos.',
+    };
   }
-
-  return {
-    success: false,
-    error: 'Credenciais inválidas. Use o usuário administrativo ou configure o Supabase Auth.',
-  };
 }
 
-export function adminLogout(): void {
+export async function adminLogout(): Promise<void> {
   if (isSupabaseConfigured() && supabase) {
-    supabase.auth.signOut().catch(() => {});
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.error('Erro ao encerrar sessão Supabase:', err);
+    }
   }
   localStorage.removeItem(STORAGE_KEYS.ADMIN_SESSION);
 }
 
-export function getAdminSession(): AdminUser | null {
-  try {
-    const sessionStr = localStorage.getItem(STORAGE_KEYS.ADMIN_SESSION);
-    if (sessionStr) {
-      return JSON.parse(sessionStr);
+export async function getAdminSession(): Promise<AdminUser | null> {
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (!error && data?.session?.user) {
+        return {
+          email: data.session.user.email || '',
+          role: 'admin',
+        };
+      }
+    } catch (err) {
+      console.error('Erro ao verificar sessão Supabase:', err);
     }
-  } catch (err) {}
+  }
   return null;
 }
