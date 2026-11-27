@@ -2,16 +2,16 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { BlogPost, Lead, LeadStatus, AdminUser, HealthPlanDB, PlanNetworkUnitDB } from '../types/database';
 import { INITIAL_BLOG_POSTS } from '../data/initialBlogPosts';
 
-// Environment variable retrieval
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+// Environment variable retrieval with trimming and quote stripping
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/^["']|["']$/g, '');
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim().replace(/^["']|["']$/g, '');
 
 export const isSupabaseConfigured = (): boolean => {
   return Boolean(
     supabaseUrl &&
     supabaseAnonKey &&
     supabaseUrl.startsWith('https://') &&
-    supabaseAnonKey.length > 20
+    (supabaseAnonKey.startsWith('sb_publishable_') || supabaseAnonKey.length > 20)
   );
 };
 
