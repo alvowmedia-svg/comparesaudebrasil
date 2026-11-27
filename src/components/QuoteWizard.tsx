@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Building2,
   User,
@@ -20,6 +20,8 @@ import {
   PhoneCall,
   Calendar,
   HeartHandshake,
+  Download,
+  FileText,
 } from 'lucide-react';
 import {
   AccommodationType,
@@ -35,8 +37,13 @@ import {
   calculateSinglePlanQuote,
   getAnsAgeBracket,
 } from '../utils/pricingEngine';
-import { detectLocationByGps } from '../utils/locationService';
+import {
+  detectLocationByGps,
+  detectLocationByIp,
+  fetchIbgeCitiesByUf,
+} from '../utils/locationService';
 import { saveLead } from '../services/supabase';
+import { downloadQuotePdf } from '../utils/pdfGenerator';
 
 // Sugestões simples de parentesco para quem nunca teve plano
 export const FRIENDLY_RELATIONSHIPS = [
@@ -148,11 +155,21 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   // Passos do Wizard: 1, 2, 3 ou 4
   const [step, setStep] = useState<number>(1);
   const [selectedPriority, setSelectedPriority] = useState<WizardPriority>('conforto');
-  const [showLocationEditor, setShowLocationEditor] = useState<boolean>(false);
   const [isDetectingGps, setIsDetectingGps] = useState<boolean>(false);
   const [locationFeedback, setLocationFeedback] = useState<string | null>(null);
 
-  // CNPJ no Passo 1
+  // Protocolo Único da Cotação (#CSB-xxxx)
+  const [protocolCode] = useState<string>(() => {
+    const num = Math.floor(1000 + Math.random() * 9000);
+    return `#CSB-${num}`;
+  });
+
+  // IBGE Cidades e Validação
+  const [availableCities, setAvailableCities] = useState<string[]>([]);
+  const [isLoadingCities, setIsLoadingCities] = useState<boolean>(false);
+  const [locationValidationWarning, setLocationValidationWarning] = useState<string | null>(null);
+
+  // CNPJ no formulário final
   const [cnpjInput, setCnpjInput] = useState<string>(currentInput.cnpj || '');
 
   // Dados de contato do Passo 4
@@ -162,6 +179,41 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   const [isSubmittingLead, setIsSubmittingLead] = useState<boolean>(false);
   const [leadSaved, setLeadSaved] = useState<boolean>(false);
   const [savedLeadData, setSavedLeadData] = useState<{ name: string; phone: string } | null>(null);
+
+  // Pré-preenchimento automático de UF e Cidade por IP
+  useEffect(() => {
+    if (!currentInput.city) {
+      detectLocationByIp().then((loc) => {
+        if (loc && loc.city && loc.state) {
+          onUpdateInput({
+            ...currentInput,
+            city: loc.city,
+            state: loc.state,
+            detectedLocation: loc,
+          });
+        }
+      }).catch(() => {});
+    }
+  }, []);
+
+  // Carrega cidades do IBGE sempre que o Estado (UF) mudar
+  useEffect(() => {
+    let isMounted = true;
+    setIsLoadingCities(true);
+    fetchIbgeCitiesByUf(currentInput.state)
+      .then((cities) => {
+        if (isMounted) {
+          setAvailableCities(cities);
+          setIsLoadingCities(false);
+        }
+      })
+      .catch(() => {
+        if (isMounted) setIsLoadingCities(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [currentInput.state]);
 
   // Rolagem suave até o topo do simulador
   const scrollToSimulator = () => {
@@ -184,6 +236,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   const handleGpsDetect = async () => {
     setIsDetectingGps(true);
     setLocationFeedback(null);
+    setLocationValidationWarning(null);
     try {
       const loc = await detectLocationByGps();
       onUpdateInput({
@@ -195,8 +248,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
       setLocationFeedback(`Localização detectada: ${loc.city}, ${loc.state}`);
       setTimeout(() => {
         setLocationFeedback(null);
-        setShowLocationEditor(false);
-      }, 2000);
+      }, 3000);
     } catch (err: any) {
       setLocationFeedback(err.message || 'Não conseguimos obter sinal de GPS.');
     } finally {
@@ -204,8 +256,13 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     }
   };
 
-  // Passo 1: Selecionar contratação (avanço imediato em 1 clique sem atrito)
+  // Passo 1: Selecionar contratação com validação obrigatória de UF e Cidade
   const handleSelectContractType = (type: ContractType) => {
+    if (!currentInput.state?.trim() || !currentInput.city?.trim()) {
+      setLocationValidationWarning('Por favor, confirme seu Estado (UF) e Cidade antes de selecionar o plano.');
+      return;
+    }
+    setLocationValidationWarning(null);
     updateField('contractType', type);
     setStep(2);
     scrollToSimulator();
@@ -379,58 +436,150 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
 
     const urlParams = new URLSearchParams(window.location.search);
 
+    const leadPayload = {
+      name: leadName.trim(),
+      phone: leadPhone.trim(),
+      email: leadEmail.trim().toLowerCase() || 'nao_informado@lead.com',
+      city: currentInput.city.trim() || 'São Paulo',
+      state_uf: currentInput.state.trim().toUpperCase() || 'SP',
+      lives_count: livesCount,
+      age_brackets_summary: breakdownNotes,
+      contract_type: currentInput.contractType,
+      accommodation: currentInput.accommodation,
+      copay: currentInput.copay,
+      plan_id: topQuote?.planId,
+      plan_name: topQuote?.planName,
+      operator_name: topQuote?.operatorName,
+      estimated_price: topQuote?.totalMonthlyPrice,
+      price_range_min: topQuote?.priceRangeMin,
+      price_range_max: topQuote?.priceRangeMax,
+      utm_source: urlParams.get('utm_source') || 'cotacao_descomplicada',
+      utm_medium: urlParams.get('utm_medium') || 'web_wizard',
+      utm_campaign: urlParams.get('utm_campaign') || undefined,
+      status: 'novo' as const,
+      notes: `[Protocolo: ${protocolCode}] Simulação Descomplicada: Modalidade: ${modalidadeLabel}.${cleanedCnpj ? ` CNPJ informado: ${cleanedCnpj}.` : ''} Prioridade: ${priorityLabel}. Pessoas: ${breakdownNotes}.`,
+    };
+
     try {
-      await saveLead({
-        name: leadName.trim(),
-        phone: leadPhone.trim(),
-        email: leadEmail.trim().toLowerCase() || 'nao_informado@lead.com',
-        city: currentInput.city || 'Não informada',
-        state_uf: currentInput.state || 'BR',
-        lives_count: livesCount,
-        age_brackets_summary: breakdownNotes,
-        contract_type: currentInput.contractType,
-        accommodation: currentInput.accommodation,
-        copay: currentInput.copay,
-        plan_id: topQuote?.planId,
-        plan_name: topQuote?.planName,
-        operator_name: topQuote?.operatorName,
-        estimated_price: topQuote?.totalMonthlyPrice,
-        price_range_min: topQuote?.priceRangeMin,
-        price_range_max: topQuote?.priceRangeMax,
-        utm_source: urlParams.get('utm_source') || 'cotação_descomplicada',
-        utm_medium: urlParams.get('utm_medium') || 'web_wizard',
-        utm_campaign: urlParams.get('utm_campaign') || undefined,
-        status: 'novo',
-        notes: `Simulação Descomplicada: Modalidade: ${modalidadeLabel}.${cleanedCnpj ? ` CNPJ informado: ${cleanedCnpj}.` : ''} Prioridade: ${priorityLabel}. Pessoas: ${breakdownNotes}.`,
-      });
+      await saveLead(leadPayload);
 
       // Marca como salvo com sucesso!
       setLeadSaved(true);
       setSavedLeadData({ name: leadName.trim(), phone: leadPhone.trim() });
+
+      // Gera e baixa automaticamente o PDF oficial completo da cotação
+      try {
+        downloadQuotePdf({
+          protocolCode,
+          date: new Date(),
+          name: leadName.trim(),
+          phone: leadPhone.trim(),
+          email: leadEmail.trim() !== 'nao_informado@lead.com' ? leadEmail.trim() : undefined,
+          city: currentInput.city.trim() || 'São Paulo',
+          state: currentInput.state.trim().toUpperCase() || 'SP',
+          contractType: modalidadeLabel,
+          cnpj: cleanedCnpj || undefined,
+          priority: priorityLabel,
+          beneficiaries: currentInput.beneficiaries,
+          plans: calculatedQuotes.slice(0, 4).map((q) => ({
+            operatorName: q.operatorName,
+            planName: q.planName,
+            accommodation: q.accommodation,
+            copay: q.copay,
+            totalMonthlyPrice: q.totalMonthlyPrice,
+          })),
+        });
+      } catch (pdfErr) {
+        console.warn('Erro ao gerar PDF automaticamente:', pdfErr);
+      }
+
       scrollToSimulator();
     } catch (err) {
       console.error('Erro ao salvar lead:', err);
-      // Mesmo com erro de rede ou Supabase offline, o fallback interno salva no LocalStorage
+      // Fallback: mesmo se houver erro de rede, marca salvo localmente e permite baixar PDF
       setLeadSaved(true);
       setSavedLeadData({ name: leadName.trim(), phone: leadPhone.trim() });
+      try {
+        downloadQuotePdf({
+          protocolCode,
+          date: new Date(),
+          name: leadName.trim(),
+          phone: leadPhone.trim(),
+          email: leadEmail.trim() !== 'nao_informado@lead.com' ? leadEmail.trim() : undefined,
+          city: currentInput.city.trim() || 'São Paulo',
+          state: currentInput.state.trim().toUpperCase() || 'SP',
+          contractType: modalidadeLabel,
+          cnpj: cleanedCnpj || undefined,
+          priority: priorityLabel,
+          beneficiaries: currentInput.beneficiaries,
+          plans: calculatedQuotes.slice(0, 4).map((q) => ({
+            operatorName: q.operatorName,
+            planName: q.planName,
+            accommodation: q.accommodation,
+            copay: q.copay,
+            totalMonthlyPrice: q.totalMonthlyPrice,
+          })),
+        });
+      } catch (_) {}
       scrollToSimulator();
     } finally {
       setIsSubmittingLead(false);
     }
   };
 
-  // Atalho opcional para abrir no WhatsApp com os dados
+  // Baixar PDF novamente pelo botão
+  const handleDownloadPdfAgain = () => {
+    const cleanedCnpj = cnpjInput.trim();
+    const modalidadeLabel =
+      currentInput.contractType === 'empresarial'
+        ? `Empresarial / MEI${cleanedCnpj ? ` (CNPJ: ${cleanedCnpj})` : ' (Sem CNPJ informado na hora)'}`
+        : currentInput.contractType === 'individual'
+        ? 'Individual / Familiar (CPF)'
+        : 'Coletivo por Adesão';
+
+    const priorityLabel =
+      selectedPriority === 'menor_preco'
+        ? 'Economia Máxima'
+        : selectedPriority === 'conforto'
+        ? 'Quarto Individual & Conforto'
+        : selectedPriority === 'sem_copart'
+        ? 'Fatura Fixa Sem Coparticipação'
+        : 'Nacional Completo';
+
+    downloadQuotePdf({
+      protocolCode,
+      date: new Date(),
+      name: savedLeadData?.name || leadName.trim() || 'Cliente',
+      phone: savedLeadData?.phone || leadPhone.trim(),
+      email: leadEmail.trim() !== 'nao_informado@lead.com' ? leadEmail.trim() : undefined,
+      city: currentInput.city.trim() || 'São Paulo',
+      state: currentInput.state.trim().toUpperCase() || 'SP',
+      contractType: modalidadeLabel,
+      cnpj: cleanedCnpj || undefined,
+      priority: priorityLabel,
+      beneficiaries: currentInput.beneficiaries,
+      plans: calculatedQuotes.slice(0, 4).map((q) => ({
+        operatorName: q.operatorName,
+        planName: q.planName,
+        accommodation: q.accommodation,
+        copay: q.copay,
+        totalMonthlyPrice: q.totalMonthlyPrice,
+      })),
+    });
+  };
+
+  // Atalho opcional para abrir no WhatsApp com os dados e ID da cotação
   const handleOpenWhatsAppShortcut = (customPlan?: CalculatedPlanQuote) => {
     const chosenPlan = customPlan || topQuote;
     const clientName = savedLeadData?.name || leadName || 'Cliente';
     const cnpjMention =
       currentInput.contractType === 'empresarial'
-        ? cnpjInput
-          ? ` com CNPJ/MEI (${cnpjInput})`
+        ? cnpjInput.trim()
+          ? ` com CNPJ/MEI (${cnpjInput.trim()})`
           : ' com opção MEI/Empresarial'
         : '';
 
-    const msg = `Olá! Acabei de fazer uma simulação no ComparaSaúde Brasil para *${currentInput.beneficiaries.length} pessoa(s)* em *${currentInput.city} - ${currentInput.state}*${cnpjMention}. Gostaria de receber os detalhes oficiais do plano *${chosenPlan?.planName}* (${chosenPlan?.operatorName}) no valor estimado de R$ ${chosenPlan?.totalMonthlyPrice.toLocaleString('pt-BR')}/mês. Meu nome é *${clientName}*.`;
+    const msg = `Olá! Acabei de fazer a cotação *${protocolCode}* no ComparaSaúde Brasil para *${currentInput.beneficiaries.length} pessoa(s)* em *${currentInput.city} - ${currentInput.state}*${cnpjMention}. Gostaria de receber os detalhes oficiais do plano *${chosenPlan?.planName}* (${chosenPlan?.operatorName}) no valor estimado de R$ ${chosenPlan?.totalMonthlyPrice.toLocaleString('pt-BR')}/mês. Meu nome é *${clientName}*.`;
 
     const encoded = encodeURIComponent(msg);
     window.open(`https://api.whatsapp.com/send?text=${encoded}`, '_blank');
@@ -485,82 +634,98 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
         {/* ========================================================= */}
         {step === 1 && (
           <div className="max-w-xl mx-auto space-y-6 animate-in fade-in duration-200">
-            {/* Localização amigável e editável */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 p-3.5 bg-slate-50 rounded-2xl border border-slate-200/90 text-xs text-slate-700">
-              <div className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-teal-600 shrink-0" />
-                <span>
-                  Sua região:{' '}
-                  <strong className="text-slate-900 font-bold">
-                    {currentInput.city || 'São Paulo'} - {currentInput.state}
-                  </strong>
-                </span>
+            {/* Bloco de Localização Obrigatório com IBGE */}
+            <div className="p-4 sm:p-5 bg-teal-50/70 rounded-2xl border border-teal-200/90 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
+                  <span className="text-xs font-bold text-teal-950 uppercase tracking-wider">
+                    1. Onde você vai utilizar o plano? *
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleGpsDetect}
+                  disabled={isDetectingGps}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white text-teal-800 border border-teal-300 rounded-lg text-xs font-semibold hover:bg-teal-50 transition-colors shadow-2xs"
+                  title="Detectar localização automática"
+                >
+                  {isDetectingGps ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" />
+                  ) : (
+                    <Crosshair className="w-3.5 h-3.5 text-teal-600" />
+                  )}
+                  <span>Detectar GPS</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowLocationEditor(!showLocationEditor)}
-                className="text-teal-700 hover:text-teal-900 font-semibold underline underline-offset-2"
-              >
-                {showLocationEditor ? 'Fechar' : 'Mudar cidade'}
-              </button>
-            </div>
 
-            {/* Editor de Cidade e Estado (sem CEP) */}
-            {showLocationEditor && (
-              <div className="p-4 bg-teal-50/60 rounded-2xl border border-teal-200 space-y-3 animate-in fade-in">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-teal-950">Selecione seu Estado e Cidade:</span>
-                  <button
-                    type="button"
-                    onClick={handleGpsDetect}
-                    disabled={isDetectingGps}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-800 border border-teal-300 rounded-xl text-xs font-semibold hover:bg-teal-50"
+              {locationFeedback && (
+                <p className="text-xs text-teal-900 font-medium animate-in fade-in">{locationFeedback}</p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                {/* Estado (UF) */}
+                <div className="sm:col-span-5">
+                  <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+                    Estado (UF) *
+                  </label>
+                  <select
+                    value={currentInput.state}
+                    onChange={(e) => {
+                      const newUf = e.target.value;
+                      updateField('state', newUf);
+                      setLocationValidationWarning(null);
+                    }}
+                    className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[44px]"
                   >
-                    {isDetectingGps ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Crosshair className="w-3.5 h-3.5 text-teal-600" />
-                    )}
-                    <span>Detectar GPS</span>
-                  </button>
+                    {BRAZILIAN_STATES.map((st) => (
+                      <option key={st.uf} value={st.uf}>
+                        {st.uf} - {st.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {locationFeedback && (
-                  <p className="text-xs text-teal-900 font-medium">{locationFeedback}</p>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                      Estado (UF)
+                {/* Cidade com Autocomplete IBGE */}
+                <div className="sm:col-span-7">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Cidade / Município *
                     </label>
-                    <select
-                      value={currentInput.state}
-                      onChange={(e) => updateField('state', e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[42px]"
-                    >
-                      {BRAZILIAN_STATES.map((st) => (
-                        <option key={st.uf} value={st.uf}>
-                          {st.uf} - {st.name}
-                        </option>
-                      ))}
-                    </select>
+                    {isLoadingCities && (
+                      <span className="text-[10px] text-teal-700 flex items-center gap-1">
+                        <Loader2 className="w-3 h-3 animate-spin" /> Carregando municípios...
+                      </span>
+                    )}
                   </div>
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                      Cidade
-                    </label>
+                  <div className="relative">
                     <input
                       type="text"
+                      list="ibge-cities-list"
+                      required
                       value={currentInput.city}
-                      onChange={(e) => updateField('city', e.target.value)}
-                      placeholder="Ex: Rio de Janeiro"
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[42px]"
+                      onChange={(e) => {
+                        updateField('city', e.target.value);
+                        setLocationValidationWarning(null);
+                      }}
+                      placeholder="Selecione ou digite sua cidade..."
+                      className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[44px]"
                     />
+                    <datalist id="ibge-cities-list">
+                      {availableCities.map((cityName) => (
+                        <option key={cityName} value={cityName} />
+                      ))}
+                    </datalist>
                   </div>
                 </div>
               </div>
-            )}
+
+              {locationValidationWarning && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold animate-in fade-in">
+                  ⚠️ {locationValidationWarning}
+                </div>
+              )}
+            </div>
 
             {/* Pergunta Principal em linguagem humana */}
             <div className="text-center sm:text-left space-y-1.5">
@@ -962,11 +1127,14 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
             {/* Resumo Acolhedor do que foi preenchido */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-200">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   <h3 className="text-sm sm:text-base font-bold font-display text-slate-900">
                     Cotação preparada para {currentInput.beneficiaries.length} pessoa(s)
                   </h3>
+                  <span className="px-2 py-0.5 bg-teal-50 border border-teal-200 text-teal-800 font-mono font-bold text-xs rounded-md">
+                    {protocolCode}
+                  </span>
                 </div>
                 <p className="text-xs text-slate-600 mt-1">
                   Localidade: <strong>{currentInput.city} - {currentInput.state}</strong> ·{' '}
@@ -1091,45 +1259,61 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                 </form>
               </div>
             ) : (
-              /* BLOCO DE CONFIRMAÇÃO (LEAD SALVO NO SUPABASE) + ATALHO DO WHATSAPP */
+              /* BLOCO DE CONFIRMAÇÃO (LEAD SALVO NO SUPABASE) + ATALHO DO WHATSAPP + DOWNLOAD PDF */
               <div className="p-6 sm:p-8 bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-900 text-white rounded-3xl border-2 border-emerald-500 shadow-xl space-y-5 animate-in fade-in">
                 <div className="flex items-start gap-3.5">
                   <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400 text-emerald-300 flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-7 h-7 text-emerald-400" />
                   </div>
                   <div>
-                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider block">
-                      Solicitação Registrada com Sucesso
-                    </span>
-                    <h3 className="text-xl font-bold font-display text-white mt-0.5">
-                      Pronto, {savedLeadData?.name}! Sua cotação está salva.
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider block">
+                        Cotação Registrada com Sucesso
+                      </span>
+                      <span className="px-2 py-0.5 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-mono font-bold text-xs rounded-md">
+                        {protocolCode}
+                      </span>
+                    </div>
+                    <h3 className="text-xl font-bold font-display text-white mt-1">
+                      Pronto, {savedLeadData?.name}! Seu estudo foi gerado.
                     </h3>
                     <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
-                      Já registramos seus dados no nosso sistema e um consultor credenciado vai preparar seu comparativo oficial.
+                      O arquivo PDF completo com o comparativo foi gerado e baixado automaticamente. Guarde o protocolo <strong>{protocolCode}</strong>.
                     </p>
                   </div>
                 </div>
 
-                {/* Bloco de Aceleração com WhatsApp */}
+                {/* Bloco de Ações: WhatsApp + Download PDF */}
                 <div className="p-4 sm:p-5 bg-white/5 border border-emerald-500/30 rounded-2xl space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
                     <MessageSquare className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Atalho para Atendimento Imediato</span>
+                    <span>Atendimento Imediato & Documento da Cotação</span>
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Deseja adiantar o atendimento agora mesmo? Toque no botão abaixo para abrir a conversa com nossa equipe já com o resumo pronto:
+                    Você pode conversar agora mesmo com nossa equipe pelo WhatsApp ou baixar uma nova via do documento em PDF:
                   </p>
 
-                  <button
-                    type="button"
-                    onClick={() => handleOpenWhatsAppShortcut()}
-                    className="w-full py-3.5 px-5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm sm:text-base rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 min-h-[50px] active:scale-[0.99]"
-                  >
-                    <MessageSquare className="w-5 h-5" />
-                    <span>Abrir Conversa no WhatsApp Agora</span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenWhatsAppShortcut()}
+                      className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 min-h-[48px] active:scale-[0.99]"
+                    >
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>Abrir no WhatsApp ({protocolCode})</span>
+                    </button>
 
-                  <p className="text-[11px] text-slate-400 text-center">
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdfAgain}
+                      className="w-full py-3.5 px-4 bg-teal-800 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm rounded-xl border border-teal-500/60 shadow-lg transition-all flex items-center justify-center gap-2 min-h-[48px] active:scale-[0.99]"
+                    >
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>Baixar Novamente o PDF</span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-slate-400 text-center pt-1">
                     ✨ <em>Não pode falar no WhatsApp agora? Fique tranquilo! Seus dados já estão salvos e entraremos em contato.</em>
                   </p>
                 </div>

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Lead, LeadStatus } from '../../types/database';
 import { updateLeadStatus, deleteLead } from '../../services/supabase';
+import { downloadLeadPdf, getLeadProtocolCode } from '../../utils/pdfGenerator';
 import {
   Search,
   Download,
@@ -17,6 +18,7 @@ import {
   Send,
   X,
   FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 
 interface LeadsManagerProps {
@@ -309,8 +311,13 @@ export const LeadsManager: React.FC<LeadsManagerProps> = ({ leads, onRefreshLead
                       </td>
 
                       <td className="p-4">
-                        <div className="font-bold text-slate-900">{lead.name}</div>
-                        <div className="text-slate-500 font-mono text-[11px]">{lead.phone}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900">{lead.name}</span>
+                          <span className="text-[10px] font-mono font-bold text-teal-800 bg-teal-50 border border-teal-200/80 px-1.5 py-0.5 rounded">
+                            {getLeadProtocolCode(lead)}
+                          </span>
+                        </div>
+                        <div className="text-slate-500 font-mono text-[11px] mt-0.5">{lead.phone}</div>
                         <div className="text-slate-400 text-[11px] truncate max-w-[180px]">{lead.email}</div>
                       </td>
 
@@ -353,6 +360,15 @@ export const LeadsManager: React.FC<LeadsManagerProps> = ({ leads, onRefreshLead
 
                       <td className="p-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => downloadLeadPdf(lead)}
+                            title="Baixar PDF da Cotação"
+                            className="p-2 text-teal-700 hover:bg-teal-50 rounded-lg transition-colors"
+                          >
+                            <Download className="w-4 h-4" />
+                          </button>
+
                           <a
                             href={whatsappUrl}
                             target="_blank"
@@ -404,9 +420,14 @@ export const LeadsManager: React.FC<LeadsManagerProps> = ({ leads, onRefreshLead
           <div className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
             <div className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold font-display text-slate-900">
-                  Ficha do Lead: {selectedLead.name}
-                </h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-bold font-display text-slate-900">
+                    Ficha do Lead: {selectedLead.name}
+                  </h3>
+                  <span className="px-2 py-0.5 bg-teal-100 border border-teal-300 text-teal-900 font-mono font-bold text-xs rounded-md">
+                    {getLeadProtocolCode(selectedLead)}
+                  </span>
+                </div>
                 <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
                   <span>Criado em {new Date(selectedLead.created_at).toLocaleString('pt-BR')}</span>
                   <span>·</span>
@@ -515,16 +536,29 @@ export const LeadsManager: React.FC<LeadsManagerProps> = ({ leads, onRefreshLead
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-              <a
-                href={`https://api.whatsapp.com/send?phone=55${selectedLead.phone.replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>Conversar no WhatsApp</span>
-              </a>
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <a
+                  href={`https://api.whatsapp.com/send?phone=55${selectedLead.phone.replace(/\D/g, '')}&text=${encodeURIComponent(
+                    `Olá ${selectedLead.name}, tudo bem? Sou da equipe do ComparaSaúde Brasil a respeito da sua cotação ${getLeadProtocolCode(selectedLead)}. Como posso te ajudar?`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Conversar no WhatsApp</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => downloadLeadPdf(selectedLead)}
+                  className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Baixar PDF da Cotação ({getLeadProtocolCode(selectedLead)})</span>
+                </button>
+              </div>
 
               <button
                 onClick={() => setSelectedLead(null)}

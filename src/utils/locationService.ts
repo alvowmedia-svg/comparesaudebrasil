@@ -229,6 +229,69 @@ export async function detectLocationByIp(): Promise<DetectedLocation> {
   };
 }
 
+// In-memory cache for loaded IBGE cities per UF
+const IBGE_CITIES_CACHE: Record<string, string[]> = {};
+
+// Fallback top cities by UF if IBGE service is temporarily unavailable
+const FALLBACK_CITIES_BY_UF: Record<string, string[]> = {
+  SP: ['São Paulo', 'Campinas', 'Guarulhos', 'São Bernardo do Campo', 'Santo André', 'Osasco', 'Ribeirão Preto', 'Sorocaba', 'Santos', 'São José dos Campos', 'Niterói'],
+  RJ: ['Rio de Janeiro', 'Niterói', 'Duque de Caxias', 'Nova Iguaçu', 'São Gonçalo', 'Petrópolis', 'Campos dos Goytacazes', 'Volta Redonda', 'Macaé', 'Cabo Frio'],
+  MG: ['Belo Horizonte', 'Uberlândia', 'Contagem', 'Juiz de Fora', 'Betim', 'Montes Claros', 'Ribeirão das Neves', 'Uberaba', 'Governador Valadares', 'Ipatinga'],
+  ES: ['Vitória', 'Vila Velha', 'Serra', 'Cariacica', 'Cachoeiro de Itapemirim', 'Linhares', 'São Mateus', 'Colatina', 'Guarapari'],
+  PR: ['Curitiba', 'Londrina', 'Maringá', 'Ponta Grossa', 'Cascavel', 'São José dos Pinhais', 'Foz do Iguaçu', 'Colombo', 'Guarapuava'],
+  SC: ['Florianópolis', 'Joinville', 'Blumenau', 'São José', 'Chapecó', 'Itajaí', 'Criciúma', 'Jaraguá do Sul', 'Palhoça'],
+  RS: ['Porto Alegre', 'Caxias do Sul', 'Canoas', 'Pelotas', 'Santa Maria', 'Gravataí', 'Viamão', 'Novo Hamburgo', 'São Leopoldo'],
+  BA: ['Salvador', 'Feira de Santana', 'Vitória da Conquista', 'Camaçari', 'Juazeiro', 'Itabuna', 'Lauro de Freitas', 'Ilhéus', 'Jequié'],
+  PE: ['Recife', 'Jaboatão dos Guararapes', 'Olinda', 'Caruaru', 'Petrolina', 'Paulista', 'Cabo de Santo Agostinho', 'Camaragibe'],
+  CE: ['Fortaleza', 'Caucaia', 'Juazeiro do Norte', 'Maracanaú', 'Sobral', 'Crato', 'Itapipoca', 'Maranguape'],
+  DF: ['Brasília', 'Taguatinga', 'Ceilândia', 'Águas Claras', 'Samambaia', 'Guará', 'Sobradinho'],
+  GO: ['Goiânia', 'Aparecida de Goiânia', 'Anápolis', 'Rio Verde', 'Luziânia', 'Águas Lindas de Goiás', 'Valparaíso de Goiás'],
+  MT: ['Cuiabá', 'Várzea Grande', 'Rondonópolis', 'Sinop', 'Tangará da Serra', 'Sorriso'],
+  MS: ['Campo Grande', 'Dourados', 'Três Lagoas', 'Corumbá', 'Ponta Porã'],
+  AM: ['Manaus', 'Parintins', 'Itacoatiara', 'Manacapuru', 'Coari'],
+  PA: ['Belém', 'Ananindeua', 'Santarém', 'Marabá', 'Parauapebas', 'Castanhal'],
+  RN: ['Natal', 'Mossoró', 'Parnamirim', 'São Gonçalo do Amarante'],
+  PB: ['João Pessoa', 'Campina Grande', 'Santa Rita', 'Patos', 'Bayeux'],
+  AL: ['Maceió', 'Arapiraca', 'Rio Largo', 'Palmeira dos Índios'],
+  SE: ['Aracaju', 'Nossa Senhora do Socorro', 'Lagarto', 'Itabaiana'],
+  PI: ['Teresina', 'Parnaíba', 'Picos', 'Piripiri'],
+  MA: ['São Luís', 'Imperatriz', 'São José de Ribamar', 'Timon', 'Caxias'],
+  TO: ['Palmas', 'Araguaína', 'Gurupi', 'Porto Nacional'],
+  RO: ['Porto Velho', 'Ji-Paraná', 'Ariquemes', 'Vilhena', 'Cacoal'],
+  AC: ['Rio Branco', 'Cruzeiro do Sul', 'Sena Madureira'],
+  AP: ['Macapá', 'Santana', 'Laranjal do Jari'],
+  RR: ['Boa Vista', 'Rorainópolis'],
+};
+
+/**
+ * Fetch all municipalities of a state using the official Brazilian IBGE API
+ * with automatic memory caching and fallback
+ */
+export async function fetchIbgeCitiesByUf(uf: string): Promise<string[]> {
+  const cleanUf = normalizeStateToUf(uf);
+  if (IBGE_CITIES_CACHE[cleanUf] && IBGE_CITIES_CACHE[cleanUf].length > 0) {
+    return IBGE_CITIES_CACHE[cleanUf];
+  }
+
+  try {
+    const res = await fetch(
+      `https://servicodados.ibge.gov.br/api/v1/localidades/estados/${cleanUf}/municipios?orderBy=nome`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        const cities = data.map((item: any) => item.nome).filter(Boolean);
+        IBGE_CITIES_CACHE[cleanUf] = cities;
+        return cities;
+      }
+    }
+  } catch (err) {
+    console.warn(`IBGE API indisponível temporariamente para ${cleanUf}, usando fallback:`, err);
+  }
+
+  return FALLBACK_CITIES_BY_UF[cleanUf] || ['Capital e Região Metropolitana'];
+}
+
 /**
  * Best-effort detection: tries GPS if permission prompt allows, otherwise seamless IP
  */
