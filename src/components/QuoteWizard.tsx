@@ -34,7 +34,7 @@ import {
 } from '../types/healthPlan';
 import { BRAZILIAN_STATES, REFERENCE_HOSPITALS } from '../data/healthPlans';
 import { getAnsAgeBracket, getAnsAgeBracketLabel, ANS_BRACKET_FACTORS } from '../utils/pricingEngine';
-import { detectLocationByGps, lookupCep, formatCep } from '../utils/locationService';
+import { detectLocationByGps } from '../utils/locationService';
 
 export const COMMON_RELATIONSHIPS = [
   'Titular',
@@ -142,8 +142,6 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'profile' | 'beneficiaries' | 'coverage'>('profile');
   const [isDetectingGps, setIsDetectingGps] = useState(false);
-  const [isSearchingCep, setIsSearchingCep] = useState(false);
-  const [cepField, setCepField] = useState(currentInput.cep || '');
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
@@ -187,40 +185,6 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
       setLocationMessage(err.message || 'Não foi possível obter sinal de GPS.');
     } finally {
       setIsDetectingGps(false);
-    }
-  };
-
-  const handleCepSearch = async (val?: string) => {
-    const raw = (val || cepField).replace(/\D/g, '');
-    if (raw.length !== 8) return;
-
-    setIsSearchingCep(true);
-    setLocationMessage(null);
-    try {
-      const loc = await lookupCep(raw);
-      setCepField(loc.cep || raw);
-      onUpdateInput({
-        ...currentInput,
-        city: loc.city,
-        state: loc.state,
-        cep: loc.cep,
-        detectedLocation: loc,
-      });
-      setLocationMessage(`CEP localizado: ${loc.city}, ${loc.state} ${loc.neighborhood ? `(${loc.neighborhood})` : ''}`);
-      setTimeout(() => setLocationMessage(null), 4000);
-    } catch (err: any) {
-      setLocationMessage(err.message || 'CEP não encontrado.');
-    } finally {
-      setIsSearchingCep(false);
-    }
-  };
-
-  const handleCepChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = formatCep(e.target.value);
-    setCepField(formatted);
-    const digits = e.target.value.replace(/\D/g, '');
-    if (digits.length === 8) {
-      handleCepSearch(digits);
     }
   };
 
@@ -611,12 +575,12 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
               </div>
             </div>
 
-            {/* Location selector with CEP & GPS precision */}
+            {/* Location selector with GPS precision */}
             <div className="pt-4 border-t border-slate-100 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-center sm:text-left">
                 <div className="flex flex-col items-center sm:items-start text-center sm:text-left">
                   <label className="block text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                    Identificação de Localização & CEP
+                    Identificação de Localização
                   </label>
                   <p className="text-xs text-slate-500">
                     A precificação e a disponibilidade de rede hospitalar dependem do seu Estado e Cidade.
@@ -651,40 +615,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full max-w-full">
-                {/* CEP input */}
-                <div className="flex flex-col items-center sm:items-stretch text-center sm:text-left w-full">
-                  <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">
-                    Buscar por CEP
-                  </label>
-                  <div className="relative w-full max-w-xs sm:max-w-none">
-                    <input
-                      type="text"
-                      value={cepField}
-                      onChange={handleCepChange}
-                      placeholder="00000-000"
-                      maxLength={9}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 h-10 pr-9 text-center sm:text-left"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleCepSearch()}
-                      disabled={isSearchingCep}
-                      className="absolute right-2 top-2.5 text-slate-400 hover:text-teal-700 min-h-[30px] min-w-[30px] flex items-center justify-center"
-                      title="Localizar CEP"
-                    >
-                      {isSearchingCep ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
-                      ) : (
-                        <Search className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">
-                    Preenche cidade e UF automaticamente
-                  </span>
-                </div>
-
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-full">
                 {/* State selector */}
                 <div className="flex flex-col items-center sm:items-stretch text-center sm:text-left w-full">
                   <label className="text-[10px] font-semibold text-slate-500 uppercase block mb-1">

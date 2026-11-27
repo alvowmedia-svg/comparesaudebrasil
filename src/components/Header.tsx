@@ -1,8 +1,8 @@
 import React from 'react';
-import { Activity, Sparkles, BookOpen, ShieldCheck, Lock } from 'lucide-react';
+import { Activity, Sparkles, BookOpen, Lock } from 'lucide-react';
 
 interface HeaderProps {
-  onStartQuote: () => void;
+  onStartQuote?: () => void;
   onOpenAdvisor: () => void;
   activeSection: string;
   currentView?: 'home' | 'blog' | 'blog-post' | 'admin';
@@ -10,7 +10,6 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  onStartQuote,
   onOpenAdvisor,
   activeSection,
   currentView = 'home',
@@ -47,125 +46,160 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="relative md:sticky md:top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 transition-colors w-full max-w-full overflow-hidden">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 md:py-0 md:h-16 flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-4">
-        {/* Zone 1: Brand Wordmark */}
-        <div className="flex items-center justify-between md:justify-start w-full md:w-auto">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 transition-colors w-full max-w-full">
+      <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8">
+        <div className="h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Brand Wordmark */}
           <button
             onClick={() => onNavigateView && onNavigateView('home')}
-            className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 font-display flex items-center gap-2.5 shrink-0 text-left"
+            className="text-base sm:text-lg lg:text-xl font-bold tracking-tight text-slate-900 font-display flex items-center gap-2 sm:gap-2.5 shrink-0 text-left active:scale-[0.99] transition-transform"
           >
-            <span className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-              <Activity className="w-4 h-4 text-white" />
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+              <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
             </span>
             <span className="whitespace-nowrap">
               ComparaSaúde <span className="text-teal-700">Brasil</span>
             </span>
           </button>
 
-          {/* Mobile Admin Link */}
-          <button
-            onClick={handleAdminClick}
-            title="Acesso Administrativo"
-            className="md:hidden p-2 text-slate-400 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
+          {/* Desktop Navigation Links */}
+          <nav
+            aria-label="Navegação principal"
+            className="hidden md:flex items-center justify-center gap-1 lg:gap-2 text-xs lg:text-sm font-medium text-slate-600"
           >
-            <Lock className="w-4 h-4" />
-          </button>
+            <button
+              onClick={() => handleNavClick('comparador')}
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                currentView === 'home' && activeSection === 'comparador'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:text-teal-600 hover:bg-slate-50'
+              }`}
+            >
+              Planos
+            </button>
+            <button
+              onClick={() => handleNavClick('hospitais')}
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                currentView === 'home' && activeSection === 'hospitais'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:text-teal-600 hover:bg-slate-50'
+              }`}
+            >
+              Hospitais
+            </button>
+            <button
+              onClick={() => handleNavClick('regras-ans')}
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                currentView === 'home' && activeSection === 'regras-ans'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:text-teal-600 hover:bg-slate-50'
+              }`}
+            >
+              Regras ANS
+            </button>
+            <button
+              onClick={handleBlogClick}
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                currentView === 'blog' || currentView === 'blog-post'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:text-teal-600 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Blog</span>
+            </button>
+            <button
+              onClick={() => handleNavClick('faq')}
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                currentView === 'home' && activeSection === 'faq'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:text-teal-600 hover:bg-slate-50'
+              }`}
+            >
+              Dúvidas
+            </button>
+          </nav>
+
+          {/* Actions: Compact Consultor IA & Discreet Admin Lock */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              onClick={onOpenAdvisor}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition-colors whitespace-nowrap border border-teal-200 h-9 sm:h-10 active:scale-[0.98]"
+              title="Abrir Consultor de Saúde com IA"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+              <span>Consultor IA</span>
+            </button>
+
+            <button
+              onClick={handleAdminClick}
+              title="Acesso Administrativo"
+              aria-label="Acesso Administrativo"
+              className="p-2 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors h-9 w-9 sm:h-10 sm:w-10 flex items-center justify-center active:scale-[0.95]"
+            >
+              <Lock className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Zone 2: Navigation Links */}
-        <nav
-          aria-label="Navegação principal"
-          className="flex items-center justify-start md:justify-center gap-1 sm:gap-2 md:gap-4 lg:gap-6 text-xs sm:text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar w-full md:w-auto max-w-full px-1 py-1"
-        >
-          <button
-            onClick={() => handleNavClick('simulador')}
-            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors shrink-0 ${
-              currentView === 'home' && activeSection === 'simulador'
-                ? 'bg-teal-50 text-teal-700 font-semibold'
-                : 'hover:text-teal-600 hover:bg-slate-50'
-            }`}
+        {/* Mobile Sub-Navigation Bar (Planos, Hospitais, Regras ANS, Blog, Dúvidas) - No cutoffs */}
+        <div className="md:hidden border-t border-slate-100 py-2 overflow-x-auto no-scrollbar w-full">
+          <nav
+            aria-label="Navegação mobile"
+            className="flex items-center justify-start gap-1 text-xs font-medium text-slate-600 px-0.5"
           >
-            Simulador
-          </button>
-          <button
-            onClick={() => handleNavClick('comparador')}
-            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors shrink-0 ${
-              currentView === 'home' && activeSection === 'comparador'
-                ? 'bg-teal-50 text-teal-700 font-semibold'
-                : 'hover:text-teal-600 hover:bg-slate-50'
-            }`}
-          >
-            Planos & Tabela
-          </button>
-          <button
-            onClick={() => handleNavClick('hospitais')}
-            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors shrink-0 ${
-              currentView === 'home' && activeSection === 'hospitais'
-                ? 'bg-teal-50 text-teal-700 font-semibold'
-                : 'hover:text-teal-600 hover:bg-slate-50'
-            }`}
-          >
-            Hospitais
-          </button>
-          <button
-            onClick={() => handleNavClick('regras-ans')}
-            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors shrink-0 ${
-              currentView === 'home' && activeSection === 'regras-ans'
-                ? 'bg-teal-50 text-teal-700 font-semibold'
-                : 'hover:text-teal-600 hover:bg-slate-50'
-            }`}
-          >
-            Regras ANS
-          </button>
-          <button
-            onClick={handleBlogClick}
-            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors shrink-0 flex items-center gap-1.5 ${
-              currentView === 'blog' || currentView === 'blog-post'
-                ? 'bg-teal-50 text-teal-700 font-semibold'
-                : 'hover:text-teal-600 hover:bg-slate-50'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Blog</span>
-          </button>
-          <button
-            onClick={() => handleNavClick('faq')}
-            className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors shrink-0 ${
-              currentView === 'home' && activeSection === 'faq'
-                ? 'bg-teal-50 text-teal-700 font-semibold'
-                : 'hover:text-teal-600 hover:bg-slate-50'
-            }`}
-          >
-            Dúvidas
-          </button>
-        </nav>
-
-        {/* Zone 3: Actions */}
-        <div className="flex items-center justify-center gap-2 w-full max-w-md mx-auto md:w-auto md:mx-0">
-          <button
-            onClick={onOpenAdvisor}
-            className="flex-1 md:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition-colors whitespace-nowrap border border-teal-200 min-h-[42px] active:scale-[0.98]"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-            <span>Consultor IA</span>
-          </button>
-
-          <button
-            onClick={onStartQuote}
-            className="flex-1 md:flex-initial inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors whitespace-nowrap shadow-xs min-h-[42px] active:scale-[0.98]"
-          >
-            <span>Cotar Agora</span>
-          </button>
-
-          {/* Desktop Admin Link */}
-          <button
-            onClick={handleAdminClick}
-            title="Painel Administrativo"
-            className="hidden md:flex p-2 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors"
-          >
-            <Lock className="w-4 h-4" />
-          </button>
+            <button
+              onClick={() => handleNavClick('comparador')}
+              className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                currentView === 'home' && activeSection === 'comparador'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:bg-slate-50 text-slate-600'
+              }`}
+            >
+              Planos
+            </button>
+            <button
+              onClick={() => handleNavClick('hospitais')}
+              className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                currentView === 'home' && activeSection === 'hospitais'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:bg-slate-50 text-slate-600'
+              }`}
+            >
+              Hospitais
+            </button>
+            <button
+              onClick={() => handleNavClick('regras-ans')}
+              className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                currentView === 'home' && activeSection === 'regras-ans'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:bg-slate-50 text-slate-600'
+              }`}
+            >
+              Regras ANS
+            </button>
+            <button
+              onClick={handleBlogClick}
+              className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors flex items-center gap-1 ${
+                currentView === 'blog' || currentView === 'blog-post'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:bg-slate-50 text-slate-600'
+              }`}
+            >
+              <BookOpen className="w-3 h-3" />
+              <span>Blog</span>
+            </button>
+            <button
+              onClick={() => handleNavClick('faq')}
+              className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                currentView === 'home' && activeSection === 'faq'
+                  ? 'bg-teal-50 text-teal-700 font-semibold'
+                  : 'hover:bg-slate-50 text-slate-600'
+              }`}
+            >
+              Dúvidas
+            </button>
+          </nav>
         </div>
       </div>
     </header>

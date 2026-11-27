@@ -2,17 +2,12 @@ import React, { useState } from 'react';
 import {
   MapPin,
   Crosshair,
-  Search,
   CheckCircle2,
   AlertCircle,
   Loader2,
 } from 'lucide-react';
 import { DetectedLocation, QuoteInput } from '../types/healthPlan';
-import {
-  detectLocationByGps,
-  lookupCep,
-  formatCep,
-} from '../utils/locationService';
+import { detectLocationByGps } from '../utils/locationService';
 import { BRAZILIAN_STATES } from '../data/healthPlans';
 
 interface LocationDetectorBarProps {
@@ -24,9 +19,7 @@ export const LocationDetectorBar: React.FC<LocationDetectorBarProps> = ({
   currentInput,
   onLocationChange,
 }) => {
-  const [cepInput, setCepInput] = useState(currentInput.cep || '');
   const [isDetectingGps, setIsDetectingGps] = useState(false);
-  const [isSearchingCep, setIsSearchingCep] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null
   );
@@ -47,65 +40,10 @@ export const LocationDetectorBar: React.FC<LocationDetectorBarProps> = ({
     } catch (err: any) {
       setFeedback({
         type: 'error',
-        message: err.message || 'Não foi possível obter sinal de GPS. Digite seu CEP.',
+        message: err.message || 'Não foi possível obter sinal de GPS. Selecione seu Estado abaixo.',
       });
     } finally {
       setIsDetectingGps(false);
-    }
-  };
-
-  // Trigger CEP lookup
-  const handleLookupCep = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const clean = cepInput.replace(/\D/g, '');
-    if (clean.length !== 8) {
-      setFeedback({
-        type: 'error',
-        message: 'Digite um CEP válido com 8 dígitos numéricos.',
-      });
-      return;
-    }
-
-    setIsSearchingCep(true);
-    setFeedback(null);
-    try {
-      const loc = await lookupCep(clean);
-      onLocationChange(loc);
-      setFeedback({
-        type: 'success',
-        message: `CEP identificado: ${loc.city}, ${loc.state} ${
-          loc.neighborhood ? `(${loc.neighborhood})` : ''
-        }`,
-      });
-      setTimeout(() => setFeedback(null), 4000);
-    } catch (err: any) {
-      setFeedback({
-        type: 'error',
-        message: err.message || 'CEP não localizado.',
-      });
-    } finally {
-      setIsSearchingCep(false);
-    }
-  };
-
-  const handleCepInputChange = (val: string) => {
-    const formatted = formatCep(val);
-    setCepInput(formatted);
-    // Auto-search when 8 digits are reached
-    const digits = val.replace(/\D/g, '');
-    if (digits.length === 8) {
-      setTimeout(() => {
-        lookupCep(digits)
-          .then((loc) => {
-            onLocationChange(loc);
-            setFeedback({
-              type: 'success',
-              message: `CEP identificado: ${loc.city}, ${loc.state}`,
-            });
-            setTimeout(() => setFeedback(null), 4000);
-          })
-          .catch(() => {});
-      }, 100);
     }
   };
 
@@ -150,42 +88,14 @@ export const LocationDetectorBar: React.FC<LocationDetectorBarProps> = ({
           </p>
         </div>
 
-        {/* Right: GPS, CEP and Manual Actions - centered on mobile & tablet */}
+        {/* Right: GPS and Manual State Selection */}
         <div className="flex flex-col items-center justify-center lg:items-end gap-2.5 w-full lg:w-auto max-w-sm mx-auto lg:max-w-none lg:mx-0">
-          {/* CEP Input Form - centered */}
-          <form onSubmit={handleLookupCep} className="flex items-center justify-center gap-2 w-full">
-            <input
-              type="text"
-              value={cepInput}
-              onChange={(e) => handleCepInputChange(e.target.value)}
-              placeholder="Digite seu CEP (ex: 01310-100)"
-              maxLength={9}
-              className="w-full flex-1 px-3 py-2 bg-slate-800/90 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-teal-500 font-mono h-10 text-center min-w-0"
-            />
-            <button
-              type="submit"
-              disabled={isSearchingCep}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl border border-slate-700 transition-colors h-10 flex items-center justify-center gap-1 shrink-0 active:scale-[0.97] text-xs font-semibold"
-              title="Buscar CEP"
-            >
-              {isSearchingCep ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-400" />
-              ) : (
-                <>
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Buscar</span>
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Action buttons: 2 columns grid centered */}
-          <div className="grid grid-cols-2 gap-2 w-full">
+          <div className="flex items-center gap-2 w-full">
             {/* 1-Click GPS button */}
             <button
               onClick={handleDetectGps}
               disabled={isDetectingGps}
-              className="h-10 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-all shadow-xs whitespace-nowrap flex items-center justify-center gap-1.5 active:scale-[0.98] w-full"
+              className="h-10 px-4 bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-all shadow-xs whitespace-nowrap flex items-center justify-center gap-1.5 active:scale-[0.98] flex-1 sm:flex-initial"
               title="Usar localização do dispositivo (GPS)"
             >
               {isDetectingGps ? (
@@ -196,7 +106,7 @@ export const LocationDetectorBar: React.FC<LocationDetectorBarProps> = ({
               ) : (
                 <>
                   <Crosshair className="w-3.5 h-3.5 text-teal-200" />
-                  <span>Localizar GPS</span>
+                  <span>Detectar GPS Automático</span>
                 </>
               )}
             </button>
@@ -204,7 +114,7 @@ export const LocationDetectorBar: React.FC<LocationDetectorBarProps> = ({
             {/* Mudar Estado Button */}
             <button
               onClick={() => setIsManualExpanded(!isManualExpanded)}
-              className="h-10 px-3 bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-semibold rounded-xl border border-slate-700 transition-colors whitespace-nowrap flex items-center justify-center active:scale-[0.98] w-full"
+              className="h-10 px-4 bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-semibold rounded-xl border border-slate-700 transition-colors whitespace-nowrap flex items-center justify-center active:scale-[0.98] flex-1 sm:flex-initial"
             >
               {isManualExpanded ? 'Fechar UFs' : 'Mudar UF (27)'}
             </button>
