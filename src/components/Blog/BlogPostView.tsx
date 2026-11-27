@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { BlogPost } from '../../types/database';
+import { formatInlineMarkdown } from '../../utils/markdownUtils';
 import {
   ArrowLeft,
   Calendar,
@@ -13,6 +14,8 @@ import {
   User,
   ShieldCheck,
   Tag,
+  AlertTriangle,
+  Quote,
 } from 'lucide-react';
 
 interface BlogPostViewProps {
@@ -47,23 +50,40 @@ export const BlogPostView: React.FC<BlogPostViewProps> = ({
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
   };
 
-  // Simple Markdown-to-HTML parser for rich blog rendering without heavy third-party dependencies
+  // Rich editorial Markdown & HTML parser for high-fidelity blog rendering
   const renderFormattedContent = (content: string) => {
     const lines = content.split('\n');
     const elements: React.ReactNode[] = [];
     let listBuffer: string[] = [];
+    let listType: 'ul' | 'ol' = 'ul';
     let inTable = false;
     let tableBuffer: string[] = [];
 
     const flushList = () => {
       if (listBuffer.length > 0) {
-        elements.push(
-          <ul key={`list-${elements.length}`} className="list-disc pl-6 space-y-2 text-slate-700 my-4 text-sm sm:text-base leading-relaxed">
-            {listBuffer.map((item, idx) => (
-              <li key={idx} dangerouslySetInnerHTML={{ __html: formatInline(item) }} />
-            ))}
-          </ul>
-        );
+        if (listType === 'ol') {
+          elements.push(
+            <ol
+              key={`ol-${elements.length}`}
+              className="list-decimal pl-6 sm:pl-8 space-y-2.5 text-slate-700 my-5 text-sm sm:text-base leading-relaxed marker:font-bold marker:text-teal-700"
+            >
+              {listBuffer.map((item, idx) => (
+                <li key={idx} dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(item) }} />
+              ))}
+            </ol>
+          );
+        } else {
+          elements.push(
+            <ul
+              key={`ul-${elements.length}`}
+              className="list-disc pl-6 sm:pl-8 space-y-2.5 text-slate-700 my-5 text-sm sm:text-base leading-relaxed marker:text-teal-600"
+            >
+              {listBuffer.map((item, idx) => (
+                <li key={idx} dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(item) }} />
+              ))}
+            </ul>
+          );
+        }
         listBuffer = [];
       }
     };
@@ -80,20 +100,20 @@ export const BlogPostView: React.FC<BlogPostViewProps> = ({
           const header = rows[0];
           const dataRows = rows.slice(2); // Skip separator row
           elements.push(
-            <div key={`table-${elements.length}`} className="w-full max-w-full overflow-x-auto my-6 border border-slate-200 rounded-xl shadow-xs">
+            <div key={`table-${elements.length}`} className="w-full max-w-full overflow-x-auto my-6 border border-slate-200 rounded-2xl shadow-xs">
               <table className="w-full text-left text-xs sm:text-sm border-collapse">
-                <thead className="bg-slate-100 text-slate-800 font-bold border-b border-slate-200">
+                <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-200">
                   <tr>
                     {header.map((cell, idx) => (
                       <th key={idx} className="p-3 sm:p-4">{cell}</th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
+                <tbody className="divide-y divide-slate-100 bg-white">
                   {dataRows.map((row, rIdx) => (
-                    <tr key={rIdx} className="hover:bg-slate-50 transition-colors">
+                    <tr key={rIdx} className="hover:bg-teal-50/40 transition-colors">
                       {row.map((cell, cIdx) => (
-                        <td key={cIdx} className="p-3 sm:p-4 text-slate-700" dangerouslySetInnerHTML={{ __html: formatInline(cell) }} />
+                        <td key={cIdx} className="p-3 sm:p-4 text-slate-700" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cell) }} />
                       ))}
                     </tr>
                   ))}
@@ -105,14 +125,6 @@ export const BlogPostView: React.FC<BlogPostViewProps> = ({
         tableBuffer = [];
         inTable = false;
       }
-    };
-
-    const formatInline = (text: string): string => {
-      return text
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*(.*?)\*/g, '<em>$1</em>')
-        .replace(/`([^`]+)`/g, '<code class="bg-slate-100 text-teal-800 px-1.5 py-0.5 rounded text-xs font-mono">$1</code>')
-        .replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" class="text-teal-700 underline font-semibold hover:text-teal-900" target="_blank" rel="noopener noreferrer">$1</a>');
     };
 
     lines.forEach((line, index) => {
@@ -128,71 +140,130 @@ export const BlogPostView: React.FC<BlogPostViewProps> = ({
         flushTable();
       }
 
-      // Check list
+      // Check list - Unordered (- , • , *)
       if (trimmed.startsWith('- ') || trimmed.startsWith('• ') || trimmed.startsWith('* ')) {
-        listBuffer.push(trimmed.substring(2));
+        if (listType !== 'ul' && listBuffer.length > 0) {
+          flushList();
+        }
+        listType = 'ul';
+        listBuffer.push(trimmed.replace(/^[-•*]\s*/, ''));
         return;
-      } else if (trimmed.match(/^\d+\.\s/)) {
-        listBuffer.push(trimmed.replace(/^\d+\.\s/, ''));
+      }
+      // Check list - Ordered (1. , 1) , 2. )
+      else if (trimmed.match(/^\d+[.)]\s+/)) {
+        if (listType !== 'ol' && listBuffer.length > 0) {
+          flushList();
+        }
+        listType = 'ol';
+        listBuffer.push(trimmed.replace(/^\d+[.)]\s+/, ''));
         return;
       } else {
         flushList();
       }
 
-      // Check blockquote / tip box
-      if (trimmed.startsWith('> 💡') || trimmed.startsWith('> ⚠️') || trimmed.startsWith('> ')) {
-        const isWarning = trimmed.includes('⚠️');
-        const text = trimmed.replace(/^>\s*(💡|⚠️)?\s*/, '');
+      // Check blockquote / tip / alert box
+      if (
+        trimmed.startsWith('> ') ||
+        trimmed.startsWith('> 💡') ||
+        trimmed.startsWith('> ⚠️') ||
+        trimmed.startsWith('💡 ') ||
+        trimmed.startsWith('⚠️ ')
+      ) {
+        const isWarning =
+          trimmed.includes('⚠️') ||
+          trimmed.toLowerCase().includes('atenção') ||
+          trimmed.toLowerCase().includes('importante') ||
+          trimmed.toLowerCase().includes('cuidado') ||
+          trimmed.toLowerCase().includes('alerta');
+
+        const isTip =
+          trimmed.includes('💡') ||
+          trimmed.toLowerCase().includes('dica') ||
+          trimmed.toLowerCase().includes('observação') ||
+          trimmed.toLowerCase().includes('nota') ||
+          trimmed.toLowerCase().includes('recomendação');
+
+        const cleanText = trimmed
+          .replace(/^>\s*/, '')
+          .replace(/^(💡|⚠️)\s*/, '');
+
+        if (isWarning) {
+          elements.push(
+            <div
+              key={index}
+              className="my-6 p-4 sm:p-5 rounded-2xl bg-amber-50/90 border border-amber-200 text-amber-950 flex items-start gap-3.5 shadow-xs"
+            >
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs sm:text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cleanText) }} />
+            </div>
+          );
+          return;
+        }
+
+        if (isTip) {
+          elements.push(
+            <div
+              key={index}
+              className="my-6 p-4 sm:p-5 rounded-2xl bg-teal-50/90 border border-teal-200 text-teal-950 flex items-start gap-3.5 shadow-xs"
+            >
+              <Sparkles className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" />
+              <div className="text-xs sm:text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cleanText) }} />
+            </div>
+          );
+          return;
+        }
+
         elements.push(
-          <div
+          <blockquote
             key={index}
-            className={`my-6 p-4 sm:p-5 rounded-2xl border flex items-start gap-3 text-xs sm:text-sm leading-relaxed ${
-              isWarning
-                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : 'bg-teal-50 border-teal-200 text-teal-950'
-            }`}
+            className="my-6 pl-5 py-3 border-l-4 border-teal-500 bg-slate-50/80 rounded-r-2xl italic text-slate-700 text-xs sm:text-sm leading-relaxed"
           >
-            <ShieldCheck className={`w-5 h-5 shrink-0 mt-0.5 ${isWarning ? 'text-amber-600' : 'text-teal-600'}`} />
-            <div dangerouslySetInnerHTML={{ __html: formatInline(text) }} />
-          </div>
+            <div dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cleanText) }} />
+          </blockquote>
         );
         return;
       }
 
-      // Check headings
+      // Check headings H3
       if (trimmed.startsWith('### ')) {
         elements.push(
           <h3
             key={index}
-            className="text-lg sm:text-xl font-bold font-display text-slate-900 mt-8 mb-3"
-            dangerouslySetInnerHTML={{ __html: formatInline(trimmed.substring(4)) }}
-          />
+            className="text-lg sm:text-xl font-bold font-display text-slate-900 mt-8 mb-3 leading-snug flex items-center gap-2"
+          >
+            <span dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(trimmed.substring(4)) }} />
+          </h3>
         );
         return;
       }
 
+      // Check headings H2
       if (trimmed.startsWith('## ')) {
         elements.push(
           <h2
             key={index}
-            className="text-xl sm:text-2xl font-bold font-display text-slate-900 mt-10 mb-4 pt-4 border-t border-slate-100"
-            dangerouslySetInnerHTML={{ __html: formatInline(trimmed.substring(3)) }}
-          />
+            className="text-xl sm:text-2xl lg:text-3xl font-extrabold font-display text-slate-900 mt-10 mb-4 pt-6 border-t border-slate-200/80 tracking-tight leading-snug flex items-center gap-3"
+          >
+            <span className="w-1.5 h-6 bg-teal-600 rounded-full inline-block shrink-0" />
+            <span dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(trimmed.substring(3)) }} />
+          </h2>
         );
         return;
       }
 
+      // Divider
       if (trimmed === '---') {
         elements.push(<hr key={index} className="my-8 border-slate-200" />);
         return;
       }
 
+      // Paragraph
       if (trimmed.length > 0) {
         elements.push(
           <p
             key={index}
-            className="text-slate-700 my-4 text-sm sm:text-base leading-relaxed"
-            dangerouslySetInnerHTML={{ __html: formatInline(trimmed) }}
+            className="text-slate-700 my-4 text-sm sm:text-base leading-relaxed sm:leading-loose text-pretty"
+            dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(trimmed) }}
           />
         );
       }

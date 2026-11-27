@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { BlogPost, PostStatus } from '../../types/database';
 import { saveBlogPost, uploadBlogCoverImage } from '../../services/supabase';
+import { htmlToMarkdown, smartFormatPlainText, formatInlineMarkdown } from '../../utils/markdownUtils';
 import {
   Heading2,
   Heading3,
@@ -21,6 +22,10 @@ import {
   Check,
   Search,
   Sparkles,
+  Columns,
+  Table as TableIcon,
+  AlertTriangle,
+  Wand2,
 } from 'lucide-react';
 
 interface AdminPostEditorProps {
@@ -55,10 +60,12 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
   const [focusKeyword, setFocusKeyword] = useState(initialPost?.focus_keyword || '');
 
   // UI state
-  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'html'>('editor');
+  const [viewMode, setViewMode] = useState<'editor' | 'split' | 'preview'>('split');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [savedMessage, setSavedMessage] = useState(false);
+  const [formatToastMessage, setFormatToastMessage] = useState('');
+  const [showFormatToast, setShowFormatToast] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -93,6 +100,290 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
       textarea.focus();
       textarea.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
     }, 10);
+  };
+
+  // Intelligent onPaste interceptor
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const htmlData = e.clipboardData.getData('text/html');
+    const plainText = e.clipboardData.getData('text/plain');
+
+    let formatted = '';
+
+    // If HTML data exists and contains rich markup
+    if (
+      htmlData &&
+      (htmlData.includes('<p') ||
+        htmlData.includes('<h') ||
+        htmlData.includes('<ul') ||
+        htmlData.includes('<ol') ||
+        htmlData.includes('<li') ||
+        htmlData.includes('<strong') ||
+        htmlData.includes('<b') ||
+        htmlData.includes('<blockquote'))
+    ) {
+      formatted = htmlToMarkdown(htmlData);
+    } else if (plainText) {
+      formatted = smartFormatPlainText(plainText);
+    }
+
+    if (formatted) {
+      e.preventDefault();
+      const textarea = textareaRef.current;
+      if (textarea) {
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const currentVal = textarea.value;
+        const nextVal = currentVal.substring(0, start) + formatted + currentVal.substring(end);
+        setContent(nextVal);
+
+        setTimeout(() => {
+          textarea.focus();
+          textarea.setSelectionRange(start + formatted.length, start + formatted.length);
+        }, 10);
+      } else {
+        setContent(formatted);
+      }
+      setFormatToastMessage('Conteúdo colado e formatado automaticamente em Markdown!');
+      setShowFormatToast(true);
+      setTimeout(() => setShowFormatToast(false), 3000);
+    }
+  };
+
+  // 1-Click Auto Formatter
+  const handleAutoFormat = () => {
+    if (!content.trim()) {
+      alert('Por favor, cole ou digite o texto do artigo no editor antes de formatar.');
+      return;
+    }
+    const formatted = smartFormatPlainText(content);
+    setContent(formatted);
+    setFormatToastMessage('Texto formatado com sucesso! Títulos, tópicos e alertas organizados.');
+    setShowFormatToast(true);
+    setTimeout(() => setShowFormatToast(false), 3000);
+  };
+
+  // Render preview content matching public blog reader
+  const renderPreviewContent = (text: string) => {
+    const lines = text.split('\n');
+    const elements: React.ReactNode[] = [];
+    let listBuffer: string[] = [];
+    let listType: 'ul' | 'ol' = 'ul';
+    let inTable = false;
+    let tableBuffer: string[] = [];
+
+    const flushList = () => {
+      if (listBuffer.length > 0) {
+        if (listType === 'ol') {
+          elements.push(
+            <ol
+              key={`ol-${elements.length}`}
+              className="list-decimal pl-6 space-y-2 text-slate-700 my-4 text-xs sm:text-sm leading-relaxed marker:font-bold marker:text-teal-700"
+            >
+              {listBuffer.map((item, idx) => (
+                <li key={idx} dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(item) }} />
+              ))}
+            </ol>
+          );
+        } else {
+          elements.push(
+            <ul
+              key={`ul-${elements.length}`}
+              className="list-disc pl-6 space-y-2 text-slate-700 my-4 text-xs sm:text-sm leading-relaxed marker:text-teal-600"
+            >
+              {listBuffer.map((item, idx) => (
+                <li key={idx} dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(item) }} />
+              ))}
+            </ul>
+          );
+        }
+        listBuffer = [];
+      }
+    };
+
+    const flushTable = () => {
+      if (tableBuffer.length > 0) {
+        const rows = tableBuffer.map((r) =>
+          r
+            .split('|')
+            .map((c) => c.trim())
+            .filter((c, i, arr) => i > 0 && i < arr.length - 1)
+        );
+        if (rows.length >= 2) {
+          const header = rows[0];
+          const dataRows = rows.slice(2);
+          elements.push(
+            <div key={`table-${elements.length}`} className="w-full max-w-full overflow-x-auto my-4 border border-slate-200 rounded-xl shadow-xs">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-200">
+                  <tr>
+                    {header.map((cell, idx) => (
+                      <th key={idx} className="p-2.5 sm:p-3 font-semibold">{cell}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {dataRows.map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-teal-50/40 transition-colors">
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="p-2.5 sm:p-3 text-slate-700" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cell) }} />
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+        tableBuffer = [];
+        inTable = false;
+      }
+    };
+
+    lines.forEach((line, index) => {
+      const trimmed = line.trim();
+
+      // Table
+      if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+        flushList();
+        inTable = true;
+        tableBuffer.push(trimmed);
+        return;
+      } else if (inTable) {
+        flushTable();
+      }
+
+      // List Unordered
+      if (trimmed.startsWith('- ') || trimmed.startsWith('• ') || trimmed.startsWith('* ')) {
+        if (listType !== 'ul' && listBuffer.length > 0) {
+          flushList();
+        }
+        listType = 'ul';
+        listBuffer.push(trimmed.replace(/^[-•*]\s*/, ''));
+        return;
+      }
+      // List Ordered
+      else if (trimmed.match(/^\d+[.)]\s+/)) {
+        if (listType !== 'ol' && listBuffer.length > 0) {
+          flushList();
+        }
+        listType = 'ol';
+        listBuffer.push(trimmed.replace(/^\d+[.)]\s+/, ''));
+        return;
+      } else {
+        flushList();
+      }
+
+      // Callout box
+      if (
+        trimmed.startsWith('> ') ||
+        trimmed.startsWith('> 💡') ||
+        trimmed.startsWith('> ⚠️') ||
+        trimmed.startsWith('💡 ') ||
+        trimmed.startsWith('⚠️ ')
+      ) {
+        const isWarning =
+          trimmed.includes('⚠️') ||
+          trimmed.toLowerCase().includes('atenção') ||
+          trimmed.toLowerCase().includes('importante') ||
+          trimmed.toLowerCase().includes('cuidado') ||
+          trimmed.toLowerCase().includes('alerta');
+
+        const isTip =
+          trimmed.includes('💡') ||
+          trimmed.toLowerCase().includes('dica') ||
+          trimmed.toLowerCase().includes('observação') ||
+          trimmed.toLowerCase().includes('nota') ||
+          trimmed.toLowerCase().includes('recomendação');
+
+        const cleanText = trimmed
+          .replace(/^>\s*/, '')
+          .replace(/^(💡|⚠️)\s*/, '');
+
+        if (isWarning) {
+          elements.push(
+            <div
+              key={index}
+              className="my-3.5 p-3.5 sm:p-4 rounded-xl bg-amber-50/90 border border-amber-200 text-amber-950 flex items-start gap-2.5 shadow-xs text-xs sm:text-sm"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="leading-relaxed" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cleanText) }} />
+            </div>
+          );
+          return;
+        }
+
+        if (isTip) {
+          elements.push(
+            <div
+              key={index}
+              className="my-3.5 p-3.5 sm:p-4 rounded-xl bg-teal-50/90 border border-teal-200 text-teal-950 flex items-start gap-2.5 shadow-xs text-xs sm:text-sm"
+            >
+              <Sparkles className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+              <div className="leading-relaxed" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cleanText) }} />
+            </div>
+          );
+          return;
+        }
+
+        elements.push(
+          <blockquote
+            key={index}
+            className="my-3.5 pl-4 py-2 border-l-4 border-teal-500 bg-slate-50/80 rounded-r-xl italic text-slate-700 text-xs sm:text-sm leading-relaxed"
+          >
+            <div dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cleanText) }} />
+          </blockquote>
+        );
+        return;
+      }
+
+      // H3
+      if (trimmed.startsWith('### ')) {
+        elements.push(
+          <h3
+            key={index}
+            className="text-sm sm:text-base font-bold font-display text-slate-900 mt-5 mb-2 leading-snug"
+            dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(trimmed.substring(4)) }}
+          />
+        );
+        return;
+      }
+
+      // H2
+      if (trimmed.startsWith('## ')) {
+        elements.push(
+          <h2
+            key={index}
+            className="text-base sm:text-lg font-extrabold font-display text-slate-900 mt-6 mb-2.5 pt-4 border-t border-slate-200 tracking-tight leading-snug flex items-center gap-2"
+          >
+            <span className="w-1.5 h-4.5 bg-teal-600 rounded-full inline-block shrink-0" />
+            <span dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(trimmed.substring(3)) }} />
+          </h2>
+        );
+        return;
+      }
+
+      // Divider
+      if (trimmed === '---') {
+        elements.push(<hr key={index} className="my-5 border-slate-200" />);
+        return;
+      }
+
+      // Paragraph
+      if (trimmed.length > 0) {
+        elements.push(
+          <p
+            key={index}
+            className="text-slate-700 my-2.5 text-xs sm:text-sm leading-relaxed"
+            dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(trimmed) }}
+          />
+        );
+      }
+    });
+
+    flushList();
+    flushTable();
+
+    return elements;
   };
 
   // Handle Cover Image Upload
@@ -263,38 +554,57 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
 
           {/* Rich Content Editor */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+            {/* Feedback Toast */}
+            {showFormatToast && (
+              <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2.5 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2 transition-all">
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{formatToastMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowFormatToast(false)}
+                  className="text-emerald-700 hover:text-emerald-900 text-[11px] font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             {/* Editor Toolbar and Tabs */}
-            <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
               {/* Formatting buttons */}
               <div className="flex items-center gap-1 flex-wrap">
                 <button
                   type="button"
                   title="Título H2"
-                  onClick={() => insertMarkdown('## ', '', 'Título H2')}
-                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors"
+                  onClick={() => insertMarkdown('## ', '', 'Título da Seção')}
+                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors flex items-center gap-1"
                 >
                   <Heading2 className="w-4 h-4" />
+                  <span className="text-[10px] hidden sm:inline">H2</span>
                 </button>
                 <button
                   type="button"
-                  title="Título H3"
-                  onClick={() => insertMarkdown('### ', '', 'Título H3')}
-                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors"
+                  title="Subtítulo H3"
+                  onClick={() => insertMarkdown('### ', '', 'Subtítulo do Tópico')}
+                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors flex items-center gap-1"
                 >
                   <Heading3 className="w-4 h-4" />
+                  <span className="text-[10px] hidden sm:inline">H3</span>
                 </button>
                 <div className="w-px h-5 bg-slate-300 mx-1" />
                 <button
                   type="button"
-                  title="Negrito"
+                  title="Negrito (**texto**)"
                   onClick={() => insertMarkdown('**', '**', 'texto em negrito')}
-                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
+                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors font-bold"
                 >
                   <Bold className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  title="Itálico"
+                  title="Itálico (*texto*)"
                   onClick={() => insertMarkdown('*', '*', 'texto em itálico')}
                   className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
                 >
@@ -303,7 +613,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <div className="w-px h-5 bg-slate-300 mx-1" />
                 <button
                   type="button"
-                  title="Lista com marcadores"
+                  title="Lista com marcadores (- item)"
                   onClick={() => insertMarkdown('- ', '', 'Item da lista')}
                   className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
                 >
@@ -311,7 +621,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="Lista numerada"
+                  title="Lista numerada (1. item)"
                   onClick={() => insertMarkdown('1. ', '', 'Primeiro passo')}
                   className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
                 >
@@ -319,95 +629,173 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="Citação em bloco"
-                  onClick={() => insertMarkdown('> ', '', 'Citação em destaque')}
+                  title="Citação em bloco (> citação)"
+                  onClick={() => insertMarkdown('> ', '', 'Citação de destaque')}
                   className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
                 >
                   <Quote className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  title="Caixa de Alerta / Dica"
+                  title="Caixa de Dica / Recomendação"
                   onClick={() => insertMarkdown('> 💡 **Dica Atuarial:** ', '', 'Escreva a recomendação técnica aqui')}
-                  className="p-2 hover:bg-slate-200 text-teal-700 rounded-lg text-xs transition-colors font-bold flex items-center gap-1"
+                  className="p-1.5 px-2 hover:bg-teal-100 text-teal-800 bg-teal-50 rounded-lg text-xs transition-colors font-semibold flex items-center gap-1"
                 >
-                  <AlertCircle className="w-4 h-4" />
+                  <Sparkles className="w-3.5 h-3.5 text-teal-600" />
                   <span className="text-[11px] hidden sm:inline">Dica</span>
                 </button>
-                <div className="w-px h-5 bg-slate-300 mx-1" />
+                <button
+                  type="button"
+                  title="Caixa de Alerta / Atenção"
+                  onClick={() => insertMarkdown('> ⚠️ **Atenção:** ', '', 'Informação importante sobre carências ou regras')}
+                  className="p-1.5 px-2 hover:bg-amber-100 text-amber-900 bg-amber-50 rounded-lg text-xs transition-colors font-semibold flex items-center gap-1"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="text-[11px] hidden sm:inline">Alerta</span>
+                </button>
+                <button
+                  type="button"
+                  title="Inserir Tabela"
+                  onClick={() =>
+                    insertMarkdown(
+                      '| Operadora | Plano | Faixa Etária | Mensalidade |\n|---|---|---|---|\n| Amil | Amil Fácil S80 | 34-38 anos | R$ 399,00 |\n| SulAmérica | Direto Rio | 34-38 anos | R$ 420,00 |\n'
+                    )
+                  }
+                  className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
+                >
+                  <TableIcon className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   title="Inserir Link"
-                  onClick={() => insertMarkdown('[Texto do Link](', ')', 'https://exemplo.com.br')}
+                  onClick={() => insertMarkdown('[Texto do Link](', ')', 'https://comparesaude.com.br')}
                   className="p-2 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors"
                 >
                   <LinkIcon className="w-4 h-4" />
                 </button>
+
+                <div className="w-px h-5 bg-slate-300 mx-1 hidden sm:block" />
+
+                {/* Auto Format 1-Click Button */}
+                <button
+                  type="button"
+                  onClick={handleAutoFormat}
+                  className="p-1.5 px-3 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all active:scale-95"
+                  title="Organiza títulos, negritos, tópicos e caixas de alerta com 1 clique"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>Formatar Automaticamente</span>
+                </button>
               </div>
 
-              {/* View mode tabs */}
+              {/* View mode switcher tabs */}
               <div className="flex items-center p-1 bg-white border border-slate-200 rounded-xl text-xs font-semibold">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('editor')}
-                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
-                    activeTab === 'editor' ? 'bg-teal-50 text-teal-700 font-bold' : 'text-slate-600'
+                  onClick={() => setViewMode('editor')}
+                  className={`px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                    viewMode === 'editor' ? 'bg-teal-50 text-teal-700 font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
+                  title="Apenas Editor"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>Editor</span>
+                  <span className="hidden sm:inline">Editor</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('preview')}
-                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
-                    activeTab === 'preview' ? 'bg-teal-50 text-teal-700 font-bold' : 'text-slate-600'
+                  onClick={() => setViewMode('split')}
+                  className={`px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                    viewMode === 'split' ? 'bg-teal-50 text-teal-700 font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
+                  title="Editor e Preview Lado a Lado"
+                >
+                  <Columns className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Lado a Lado</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('preview')}
+                  className={`px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                    viewMode === 'preview' ? 'bg-teal-50 text-teal-700 font-bold' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Visualização Final"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>Preview</span>
+                  <span className="hidden sm:inline">Preview</span>
                 </button>
               </div>
             </div>
 
-            {/* Editor Area */}
-            {activeTab === 'editor' ? (
-              <textarea
-                ref={textareaRef}
-                rows={18}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Escreva seu artigo aqui usando Markdown. Use ## para Títulos H2, ### para H3, - para listas, > para destaques..."
-                className="w-full p-5 font-mono text-xs sm:text-sm text-slate-800 focus:outline-none resize-y leading-relaxed bg-white"
-              />
-            ) : (
-              <div className="p-6 bg-white min-h-[400px] overflow-y-auto max-h-[600px] prose prose-slate max-w-none text-xs sm:text-sm">
-                <div className="text-slate-400 text-xs italic mb-4">
-                  --- Pré-visualização do conteúdo renderizado ---
+            {/* Editor Workspace (Editor / Split / Preview) */}
+            {viewMode === 'split' ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 min-h-[500px]">
+                {/* Left: Textarea with onPaste */}
+                <div className="flex flex-col">
+                  <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 text-[11px] font-semibold text-slate-500 flex items-center justify-between">
+                    <span>Markdown (Editor com Colagem Inteligente)</span>
+                    <span className="text-[10px] text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full">
+                      Ctrl+V / ⌘+V formatam na hora
+                    </span>
+                  </div>
+                  <textarea
+                    ref={textareaRef}
+                    rows={20}
+                    value={content}
+                    onChange={(e) => setContent(e.target.value)}
+                    onPaste={handlePaste}
+                    placeholder="Cole seu artigo aqui (Word, Docs, Web ou Texto Puro). Ele será formatado automaticamente com títulos, subtítulos, tópicos e caixas de destaque..."
+                    className="w-full flex-1 p-5 font-mono text-xs sm:text-sm text-slate-800 focus:outline-none resize-none leading-relaxed bg-white"
+                  />
                 </div>
-                {content.split('\n').map((line, idx) => {
-                  const trimmed = line.trim();
-                  if (trimmed.startsWith('## ')) {
-                    return <h2 key={idx} className="text-lg font-bold text-slate-900 mt-4 mb-2">{trimmed.substring(3)}</h2>;
-                  }
-                  if (trimmed.startsWith('### ')) {
-                    return <h3 key={idx} className="text-base font-bold text-slate-900 mt-3 mb-1">{trimmed.substring(4)}</h3>;
-                  }
-                  if (trimmed.startsWith('> ')) {
-                    return (
-                      <div key={idx} className="p-3 my-2 bg-teal-50 border-l-4 border-teal-600 text-teal-900 rounded-r">
-                        {trimmed.substring(2)}
+
+                {/* Right: Live Editorial Preview */}
+                <div className="flex flex-col bg-slate-50/40">
+                  <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                    <span>Prévia em Tempo Real (Fiel ao Blog Público)</span>
+                  </div>
+                  <div className="p-6 overflow-y-auto max-h-[600px] flex-1">
+                    {content.trim() ? (
+                      renderPreviewContent(content)
+                    ) : (
+                      <div className="text-center py-16 text-slate-400 text-xs italic">
+                        O texto que você digitar ou colar aparecerá formatado aqui em tempo real.
                       </div>
-                    );
-                  }
-                  if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
-                    return <li key={idx} className="ml-4 text-slate-700 list-disc">{trimmed.substring(2)}</li>;
-                  }
-                  if (trimmed.length > 0) {
-                    return <p key={idx} className="my-2 text-slate-700 leading-relaxed">{trimmed}</p>;
-                  }
-                  return null;
-                })}
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : viewMode === 'editor' ? (
+              <div className="flex flex-col">
+                <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 text-[11px] font-semibold text-slate-500 flex items-center justify-between">
+                  <span>Markdown (Editor com Colagem Inteligente)</span>
+                  <span className="text-[10px] text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full">
+                    Ctrl+V / ⌘+V formatam na hora
+                  </span>
+                </div>
+                <textarea
+                  ref={textareaRef}
+                  rows={20}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  onPaste={handlePaste}
+                  placeholder="Cole seu artigo aqui (Word, Docs, Web ou Texto Puro). Ele será formatado automaticamente com títulos, subtítulos, tópicos e caixas de destaque..."
+                  className="w-full p-5 font-mono text-xs sm:text-sm text-slate-800 focus:outline-none resize-y leading-relaxed bg-white min-h-[460px]"
+                />
+              </div>
+            ) : (
+              /* Full Preview */
+              <div className="p-8 bg-white min-h-[460px] max-h-[700px] overflow-y-auto">
+                <div className="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-4 pb-2 border-b border-slate-100 flex items-center justify-between">
+                  <span>Visualização Completa do Artigo</span>
+                  <span className="text-teal-700 font-bold">{content.split(/\s+/).filter(Boolean).length} palavras</span>
+                </div>
+                {content.trim() ? (
+                  renderPreviewContent(content)
+                ) : (
+                  <div className="text-center py-16 text-slate-400 text-xs italic">
+                    Nenhum conteúdo inserido ainda.
+                  </div>
+                )}
               </div>
             )}
           </div>
