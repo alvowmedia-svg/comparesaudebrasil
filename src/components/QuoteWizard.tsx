@@ -215,15 +215,17 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     };
   }, [currentInput.state]);
 
-  // Rolagem suave até o topo do simulador
-  const scrollToSimulator = () => {
+  // Rolagem suave com compensação para cabeçalho fixo no mobile
+  const scrollToTarget = (targetId: string, delay: number = 50) => {
     setTimeout(() => {
-      const el = document.getElementById('simulador');
+      const el = document.getElementById(targetId);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
-    }, 40);
+    }, delay);
   };
+
+  const scrollToSimulator = () => scrollToTarget('simulador', 40);
 
   const updateField = <K extends keyof QuoteInput>(key: K, value: QuoteInput[K]) => {
     onUpdateInput({
@@ -232,25 +234,33 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     });
   };
 
-  // Detecção por GPS
+  // Detecção por GPS com avanço automático imediato para "Para quem é o plano?"
   const handleGpsDetect = async () => {
     setIsDetectingGps(true);
     setLocationFeedback(null);
     setLocationValidationWarning(null);
     try {
       const loc = await detectLocationByGps();
-      onUpdateInput({
-        ...currentInput,
-        city: loc.city,
-        state: loc.state,
-        detectedLocation: loc,
-      });
-      setLocationFeedback(`Localização detectada: ${loc.city}, ${loc.state}`);
-      setTimeout(() => {
-        setLocationFeedback(null);
-      }, 3000);
+      if (loc && loc.city && loc.state) {
+        onUpdateInput({
+          ...currentInput,
+          city: loc.city,
+          state: loc.state,
+          detectedLocation: loc,
+        });
+        setLocationFeedback(`Localização detectada: ${loc.city}, ${loc.state} ✓`);
+
+        // Avanço automático imediato no mobile/desktop para a seção do perfil
+        scrollToTarget('secao-perfil', 200);
+
+        setTimeout(() => {
+          setLocationFeedback(null);
+        }, 4000);
+      } else {
+        setLocationFeedback('Localização incompleta. Por favor, confirme seu Estado e Cidade nos campos abaixo.');
+      }
     } catch (err: any) {
-      setLocationFeedback(err.message || 'Não conseguimos obter sinal de GPS.');
+      setLocationFeedback(err.message || 'Não conseguimos obter sinal de GPS. Selecione sua UF e Cidade abaixo.');
     } finally {
       setIsDetectingGps(false);
     }
@@ -260,6 +270,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   const handleSelectContractType = (type: ContractType) => {
     if (!currentInput.state?.trim() || !currentInput.city?.trim()) {
       setLocationValidationWarning('Por favor, confirme seu Estado (UF) e Cidade antes de selecionar o plano.');
+      scrollToTarget('secao-localizacao', 40);
       return;
     }
     setLocationValidationWarning(null);
@@ -588,7 +599,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   return (
     <div
       id="simulador"
-      className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden scroll-mt-20 transition-all"
+      className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden scroll-mt-24 sm:scroll-mt-28 transition-all"
     >
       {/* Barra Superior de Progresso e Navegação Simples */}
       <div className="bg-slate-50 px-4 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3 text-xs">
@@ -635,7 +646,10 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
         {step === 1 && (
           <div className="max-w-xl mx-auto space-y-6 animate-in fade-in duration-200">
             {/* Bloco de Localização Obrigatório com IBGE */}
-            <div className="p-4 sm:p-5 bg-teal-50/70 rounded-2xl border border-teal-200/90 space-y-3">
+            <div
+              id="secao-localizacao"
+              className="scroll-mt-24 p-4 sm:p-5 bg-teal-50/70 rounded-2xl border border-teal-200/90 space-y-3"
+            >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
@@ -647,7 +661,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                   type="button"
                   onClick={handleGpsDetect}
                   disabled={isDetectingGps}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white text-teal-800 border border-teal-300 rounded-lg text-xs font-semibold hover:bg-teal-50 transition-colors shadow-2xs"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-800 border border-teal-300 rounded-xl text-xs font-semibold hover:bg-teal-50 transition-all shadow-2xs active:scale-95 disabled:opacity-75 min-h-[38px]"
                   title="Detectar localização automática"
                 >
                   {isDetectingGps ? (
@@ -655,12 +669,15 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                   ) : (
                     <Crosshair className="w-3.5 h-3.5 text-teal-600" />
                   )}
-                  <span>Detectar GPS</span>
+                  <span>{isDetectingGps ? 'Localizando...' : 'Detectar GPS'}</span>
                 </button>
               </div>
 
               {locationFeedback && (
-                <p className="text-xs text-teal-900 font-medium animate-in fade-in">{locationFeedback}</p>
+                <div className="p-2 bg-white/80 border border-teal-300 rounded-xl text-xs text-teal-950 font-medium animate-in fade-in flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                  <span>{locationFeedback}</span>
+                </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
@@ -705,8 +722,26 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                       required
                       value={currentInput.city}
                       onChange={(e) => {
-                        updateField('city', e.target.value);
+                        const val = e.target.value;
+                        updateField('city', val);
                         setLocationValidationWarning(null);
+                        // Se selecionou uma cidade da lista oficial ou digitou nome correspondente
+                        if (availableCities.includes(val) && currentInput.state) {
+                          scrollToTarget('secao-perfil', 200);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (currentInput.city?.trim() && currentInput.state) {
+                          scrollToTarget('secao-perfil', 120);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (currentInput.city?.trim() && currentInput.state) {
+                            scrollToTarget('secao-perfil', 80);
+                          }
+                        }
                       }}
                       placeholder="Selecione ou digite sua cidade..."
                       className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[44px]"
@@ -718,6 +753,23 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                     </datalist>
                   </div>
                 </div>
+
+                {/* Confirmação e Atalho Visual de Avanço */}
+                {currentInput.state && currentInput.city && (
+                  <div className="sm:col-span-12 pt-1 flex items-center justify-between text-xs border-t border-teal-200/50">
+                    <span className="text-teal-900 font-semibold flex items-center gap-1.5 text-[11px]">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                      <span>Cotando para: <strong>{currentInput.city} - {currentInput.state}</strong></span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => scrollToTarget('secao-perfil', 40)}
+                      className="text-teal-800 hover:text-teal-950 font-bold inline-flex items-center gap-1 text-[11px] underline bg-white/70 px-2 py-0.5 rounded-md"
+                    >
+                      Avançar para o plano ↓
+                    </button>
+                  </div>
+                )}
               </div>
 
               {locationValidationWarning && (
@@ -728,7 +780,10 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
             </div>
 
             {/* Pergunta Principal em linguagem humana */}
-            <div className="text-center sm:text-left space-y-1.5">
+            <div
+              id="secao-perfil"
+              className="scroll-mt-24 text-center sm:text-left space-y-1.5 pt-2"
+            >
               <h2 className="text-xl sm:text-2xl font-bold font-display text-slate-900 tracking-tight">
                 Para quem é o plano de saúde?
               </h2>
@@ -984,6 +1039,13 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const hasInvalidAge = currentInput.beneficiaries.some(
+                    (b) => b.age === undefined || isNaN(b.age) || b.age < 0
+                  );
+                  if (hasInvalidAge) {
+                    alert('Por favor, confirme a idade de cada pessoa antes de continuar.');
+                    return;
+                  }
                   setStep(3);
                   scrollToSimulator();
                 }}
