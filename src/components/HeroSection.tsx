@@ -59,7 +59,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-teal-400 shrink-0" />
-                <span>MEI / PME OFF</span>
+                <span>Economia MEI / PME</span>
               </div>
               <div className="flex items-center gap-2 col-span-2 sm:col-span-1">
                 <FileCheck2 className="w-4 h-4 text-teal-400 shrink-0" />

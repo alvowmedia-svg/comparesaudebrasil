@@ -3,61 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <script>
-      (function () {
-        try {
-          var targetScope = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this);
-          var currentFetch = targetScope.fetch;
-          var descriptor = {
-            configurable: true,
-            enumerable: true,
-            get: function () {
-              return currentFetch;
-            },
-            set: function (fn) {
-              currentFetch = fn;
-            },
-          };
-          try {
-            Object.defineProperty(targetScope, 'fetch', descriptor);
-          } catch (e) {}
-          if (typeof Window !== 'undefined' && Window.prototype) {
-            try {
-              Object.defineProperty(Window.prototype, 'fetch', descriptor);
-            } catch (e) {}
-          }
-        } catch (e) {}
-      })();
-    </script>
     <title>ComparaSaúde Brasil – Comparador e Cotador de Planos de Saúde</title>
     <meta
       name="description"
       content="Compare e cote planos de saúde individuais e empresariais no Brasil com estimativas de mercado, tabelas oficiais ANS e análise de rede credenciada."
     />
+    <meta name="keywords" content="plano de saúde, simulador plano de saúde, cotação plano de saúde, ANS, tabela plano de saúde MEI, plano empresarial PME, carências ANS" />
+    <meta name="author" content="ComparaSaúde Brasil" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://comparesaudebrasil.com.br/" />
+
+    <!-- Open Graph / Facebook / WhatsApp -->
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://comparesaudebrasil.com.br/" />
     <meta property="og:title" content="ComparaSaúde Brasil – Comparador e Cotador de Planos de Saúde" />
     <meta
       property="og:description"
       content="Compare e cote planos de saúde individuais e empresariais no Brasil com estimativas de mercado, tabelas oficiais ANS e análise de rede credenciada."
     />
     <meta property="og:site_name" content="ComparaSaúde Brasil" />
+    <meta property="og:image" content="https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=80" />
+
+    <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="ComparaSaúde Brasil – Comparador e Cotador de Planos de Saúde" />
     <meta
       name="twitter:description"
       content="Compare e cote planos de saúde individuais e empresariais no Brasil com estimativas de mercado, tabelas oficiais ANS e análise de rede credenciada."
     />
+    <meta name="twitter:image" content="https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=80" />
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d9488' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M22 12h-4l-3 9L9 3l-3 9H2'/></svg>" />
+
+    <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+
+    <!-- Structured Data JSON-LD -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "WebApplication",
       "name": "ComparaSaúde Brasil",
+      "url": "https://comparesaudebrasil.com.br",
       "applicationCategory": "HealthApplication",
       "operatingSystem": "All",
       "description": "Simulador e comparador inteligente de planos de saúde no Brasil baseado em faixas ANS e médias de mercado.",
@@ -65,6 +58,11 @@
         "@type": "Offer",
         "price": "0",
         "priceCurrency": "BRL"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "name": "ComparaSaúde Brasil",
+        "url": "https://comparesaudebrasil.com.br"
       }
     }
     </script>
@@ -78,11 +76,10 @@
 
       gtag('config', 'G-WDJN60R381');
     </script>
-    <script type="module" crossorigin src="./assets/index-B2cdf7r5.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BhnTeXzZ.css">
+    <script type="module" crossorigin src="./assets/index-BsClPxML.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-C1S0cRr6.css">
   </head>
   <body class="bg-slate-50 text-slate-900 font-sans antialiased selection:bg-teal-500/20 selection:text-teal-900">
     <div id="root"></div>
   </body>
 </html>
-
