@@ -38,6 +38,7 @@ export interface DetectedLocation {
 
 export interface QuoteInput {
   contractType: ContractType;
+  cnpj?: string;
   cnpjLivesCount?: number;
   state: string;
   city: string;
