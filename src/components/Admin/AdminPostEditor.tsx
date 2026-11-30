@@ -5,6 +5,9 @@ import {
   uploadBlogCoverImage,
   getRecoveryDraft,
   clearRecoveryDraft,
+  getLocalDraft,
+  clearLocalDraft,
+  saveLocalDraft,
   normalizeSlug,
   RecoveryDraft,
 } from '../../services/supabase';
@@ -35,6 +38,9 @@ import {
   Wand2,
   RotateCcw,
   CheckCircle2,
+  Copy,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface AdminPostEditorProps {
@@ -80,6 +86,8 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
 
   // Recovery Draft & Detailed Diagnostics Feedback
   const [recoveryDraft, setRecoveryDraft] = useState<RecoveryDraft | null>(null);
+  const [showDiagnosticsDetails, setShowDiagnosticsDetails] = useState(true);
+  const [copiedError, setCopiedError] = useState(false);
   const [feedbackAlert, setFeedbackAlert] = useState<{
     type: 'success' | 'warning' | 'error';
     message: string;
@@ -91,12 +99,22 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
     timestamp?: string;
   } | null>(null);
 
-  // Check for auto-saved recovery snapshot on mount (if creating new or recovering)
+  // Check for auto-saved recovery snapshot on mount (for new post or more recent edit of existing post)
   useEffect(() => {
-    if (!initialPost) {
-      const snapshot = getRecoveryDraft();
-      if (snapshot && snapshot.post && snapshot.post.title) {
-        setRecoveryDraft(snapshot);
+    const draft = getLocalDraft(initialPost?.id || initialPost?.slug);
+    if (draft && draft.post && draft.post.title) {
+      if (initialPost) {
+        const initialTime = new Date(initialPost.updated_at || initialPost.created_at || 0).getTime();
+        const draftTime = new Date(draft.timestamp).getTime();
+        const contentDiffers =
+          draft.post.content !== initialPost.content ||
+          draft.post.title !== initialPost.title ||
+          draft.post.excerpt !== initialPost.excerpt;
+        if (draftTime > initialTime || contentDiffers) {
+          setRecoveryDraft(draft);
+        }
+      } else {
+        setRecoveryDraft(draft);
       }
     }
   }, [initialPost]);
@@ -128,8 +146,24 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
   };
 
   const handleDiscardRecoveryDraft = () => {
-    clearRecoveryDraft();
+    clearLocalDraft(initialPost?.id || initialPost?.slug);
     setRecoveryDraft(null);
+  };
+
+  const handleCopyErrorDetails = () => {
+    if (!feedbackAlert) return;
+    const payload = {
+      status: feedbackAlert.status,
+      code: feedbackAlert.code,
+      message: feedbackAlert.message,
+      details: feedbackAlert.details,
+      hint: feedbackAlert.hint,
+      fieldsOmitted: feedbackAlert.fieldsOmitted,
+      timestamp: feedbackAlert.timestamp,
+    };
+    navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+    setCopiedError(true);
+    setTimeout(() => setCopiedError(false), 2500);
   };
 
   // Auto-generate slug from title if enabled
@@ -520,7 +554,10 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
               : 'Rascunho salvo com sucesso no banco de dados!',
           timestamp: new Date().toLocaleTimeString('pt-BR'),
         });
-        clearRecoveryDraft();
+        clearLocalDraft(initialPost?.id);
+        clearLocalDraft(initialPost?.slug);
+        clearLocalDraft(result.post.id);
+        clearLocalDraft(result.post.slug);
         setTimeout(() => {
           onSaveSuccess();
         }, 800);
@@ -556,9 +593,30 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
     } catch (err: any) {
       console.error('Erro inesperado no salvamento:', err);
       // Ensure zero data loss by generating local emergency draft
+      const emergencyPost: BlogPost = {
+        id: initialPost?.id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'temp-id'),
+        title: title.trim(),
+        slug: slug.trim() || normalizeSlug(title),
+        excerpt: excerpt.trim(),
+        content,
+        category,
+        tags: tagsString.split(',').map((t) => t.trim()).filter(Boolean),
+        cover_image: coverImage,
+        author_name: authorName,
+        author_role: authorRole,
+        read_time: `${Math.max(3, Math.ceil(content.split(' ').length / 200))} min de leitura`,
+        status: 'draft',
+        meta_title: metaTitle,
+        meta_description: metaDescription,
+        focus_keyword: focusKeyword,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      saveLocalDraft(emergencyPost, err?.message || 'Falha inesperada', { message: err?.message || String(err) });
+      setStatus('draft');
       setFeedbackAlert({
         type: 'error',
-        message: 'Ocorreu uma falha inesperada na comunicação. Seu artigo está mantido intacto no formulário abaixo.',
+        message: `Erro retornado pelo Supabase: ${err?.message || 'Falha na comunicação'}. O texto continua na tela e foi salvo em rascunho para você não perder nada.`,
         details: err?.message || String(err),
         timestamp: new Date().toLocaleTimeString('pt-BR'),
       });
@@ -685,63 +743,112 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <AlertCircle className="w-5 h-5" />
               )}
             </div>
-            <div className="flex-1 space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                <h4 className="text-sm font-bold">
-                  {feedbackAlert.type === 'success'
-                    ? 'Operação Concluída com Sucesso'
-                    : feedbackAlert.type === 'warning'
-                    ? 'Aviso Importante — Conteúdo Protegido como Rascunho'
-                    : 'Atenção ao Salvar Artigo'}
-                </h4>
-                {feedbackAlert.timestamp && (
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    {feedbackAlert.timestamp}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs sm:text-sm leading-relaxed">{feedbackAlert.message}</p>
-
-              {/* Technical Diagnostics Box */}
-              {(feedbackAlert.code || feedbackAlert.status || feedbackAlert.details || feedbackAlert.hint) && (
-                <div className="mt-3 p-3 bg-white/90 rounded-xl border border-amber-200/80 text-xs font-mono text-slate-800 space-y-1.5">
-                  <div className="font-bold text-[11px] uppercase tracking-wider text-slate-600 mb-1">
-                    Diagnóstico Técnico retornado pelo Banco / API:
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
-                    {feedbackAlert.status && (
-                      <div>
-                        <span className="text-slate-500">Status HTTP:</span>{' '}
-                        <span className="font-bold text-rose-700">{feedbackAlert.status}</span>
-                      </div>
-                    )}
-                    {feedbackAlert.code && (
-                      <div>
-                        <span className="text-slate-500">Código de Erro:</span>{' '}
-                        <span className="font-bold text-slate-900">{feedbackAlert.code}</span>
-                      </div>
-                    )}
-                  </div>
-                  {feedbackAlert.details && (
-                    <div className="text-[11px] pt-1 border-t border-slate-100">
-                      <span className="text-slate-500">Detalhes:</span>{' '}
-                      <span className="text-slate-800">{feedbackAlert.details}</span>
-                    </div>
-                  )}
-                  {feedbackAlert.hint && (
-                    <div className="text-[11px]">
-                      <span className="text-slate-500">Dica:</span>{' '}
-                      <span className="text-slate-800">{feedbackAlert.hint}</span>
-                    </div>
-                  )}
-                  {feedbackAlert.fieldsOmitted && feedbackAlert.fieldsOmitted.length > 0 && (
-                    <div className="text-[11px] text-amber-800 pt-1 border-t border-amber-100">
-                      Campos secundários omitidos no salvamento inicial:{' '}
-                      <span className="font-bold">{feedbackAlert.fieldsOmitted.join(', ')}</span>
-                    </div>
+            <div className="flex-1 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-sm font-bold">
+                    {feedbackAlert.type === 'success'
+                      ? 'Operação Concluída com Sucesso'
+                      : feedbackAlert.type === 'warning'
+                      ? 'Aviso Importante — Conteúdo Protegido como Rascunho'
+                      : 'Atenção ao Salvar Artigo'}
+                  </h4>
+                  {feedbackAlert.type !== 'success' && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Texto 100% preservado na tela
+                    </span>
                   )}
                 </div>
-              )}
+
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  {(feedbackAlert.code || feedbackAlert.status || feedbackAlert.details || feedbackAlert.hint) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleCopyErrorDetails}
+                        className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-2xs"
+                        title="Copiar diagnóstico técnico retornado pelo Supabase"
+                      >
+                        {copiedError ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-slate-500" />
+                        )}
+                        <span>{copiedError ? 'Copiado!' : 'Copiar Diagnóstico'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowDiagnosticsDetails((prev) => !prev)}
+                        className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors shadow-2xs"
+                      >
+                        <span>{showDiagnosticsDetails ? 'Ocultar' : 'Detalhes'}</span>
+                        {showDiagnosticsDetails ? (
+                          <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                        )}
+                      </button>
+                    </>
+                  )}
+                  {feedbackAlert.timestamp && (
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      {feedbackAlert.timestamp}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-xs sm:text-sm leading-relaxed font-medium">
+                {feedbackAlert.message}
+              </p>
+
+              {/* Technical Diagnostics Box */}
+              {showDiagnosticsDetails &&
+                (feedbackAlert.code || feedbackAlert.status || feedbackAlert.details || feedbackAlert.hint) && (
+                  <div className="mt-2.5 p-3.5 bg-white/95 rounded-xl border border-amber-200/90 text-xs font-mono text-slate-800 space-y-1.5 shadow-2xs">
+                    <div className="font-bold text-[11px] uppercase tracking-wider text-slate-600 mb-1 flex items-center justify-between">
+                      <span>Diagnóstico Técnico retornado pelo Supabase / PostgreSQL:</span>
+                      <span className="text-[10px] text-slate-400 font-normal">JSON / Log oficial</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                      {feedbackAlert.status && (
+                        <div>
+                          <span className="text-slate-500">Status HTTP:</span>{' '}
+                          <span className="font-bold text-rose-700">{feedbackAlert.status}</span>
+                        </div>
+                      )}
+                      {feedbackAlert.code && (
+                        <div>
+                          <span className="text-slate-500">Código de Erro:</span>{' '}
+                          <span className="font-bold text-slate-900">{feedbackAlert.code}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {feedbackAlert.details && (
+                      <div className="text-[11px] pt-1 border-t border-slate-100">
+                        <span className="text-slate-500">Detalhes:</span>{' '}
+                        <span className="text-slate-800">{feedbackAlert.details}</span>
+                      </div>
+                    )}
+
+                    {feedbackAlert.hint && (
+                      <div className="text-[11px]">
+                        <span className="text-slate-500">Dica:</span>{' '}
+                        <span className="text-slate-800">{feedbackAlert.hint}</span>
+                      </div>
+                    )}
+
+                    {feedbackAlert.fieldsOmitted && feedbackAlert.fieldsOmitted.length > 0 && (
+                      <div className="text-[11px] text-amber-800 pt-1 border-t border-amber-100">
+                        Campos secundários omitidos no salvamento inicial:{' '}
+                        <span className="font-bold">{feedbackAlert.fieldsOmitted.join(', ')}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
         </div>

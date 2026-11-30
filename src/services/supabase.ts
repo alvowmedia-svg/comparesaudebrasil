@@ -668,6 +668,8 @@ export interface SaveBlogPostResult {
 }
 
 export interface RecoveryDraft {
+  id?: string;
+  slug?: string;
   timestamp: string;
   post: BlogPost;
   reason?: string;
@@ -680,32 +682,67 @@ export interface RecoveryDraft {
   };
 }
 
-export function getRecoveryDraft(): RecoveryDraft | null {
+export function saveLocalDraft(post: BlogPost, reason?: string, error?: any): void {
+  const draft: RecoveryDraft = {
+    id: post.id,
+    slug: post.slug,
+    timestamp: new Date().toISOString(),
+    post,
+    reason,
+    error,
+  };
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.RECOVERY_DRAFT);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.post && parsed.post.title) {
-      return parsed as RecoveryDraft;
+    if (post.id) {
+      localStorage.setItem(`comparesaude_post_draft_${post.id}`, JSON.stringify(draft));
+    }
+    if (post.slug) {
+      localStorage.setItem(`comparesaude_post_draft_${post.slug}`, JSON.stringify(draft));
+    }
+    localStorage.setItem(STORAGE_KEYS.RECOVERY_DRAFT, JSON.stringify(draft));
+  } catch (err) {
+    console.error('Erro ao salvar rascunho local:', err);
+  }
+}
+
+export function getLocalDraft(identifier?: string | null): RecoveryDraft | null {
+  try {
+    if (identifier) {
+      const byId = localStorage.getItem(`comparesaude_post_draft_${identifier}`);
+      if (byId) {
+        const parsed = JSON.parse(byId);
+        if (parsed?.post?.title) return parsed as RecoveryDraft;
+      }
+    }
+    const globalRaw = localStorage.getItem(STORAGE_KEYS.RECOVERY_DRAFT);
+    if (globalRaw) {
+      const parsed = JSON.parse(globalRaw);
+      if (parsed?.post?.title) return parsed as RecoveryDraft;
     }
   } catch (err) {
-    console.warn('Erro ao carregar rascunho de recuperação local:', err);
+    console.warn('Erro ao carregar rascunho local:', err);
   }
   return null;
 }
 
-export function clearRecoveryDraft(): void {
+export function clearLocalDraft(identifier?: string | null): void {
   try {
+    if (identifier) {
+      localStorage.removeItem(`comparesaude_post_draft_${identifier}`);
+    }
     localStorage.removeItem(STORAGE_KEYS.RECOVERY_DRAFT);
   } catch (_) {}
 }
 
+export function getRecoveryDraft(): RecoveryDraft | null {
+  return getLocalDraft();
+}
+
+export function clearRecoveryDraft(): void {
+  clearLocalDraft();
+}
+
 export function saveRecoveryDraft(draft: RecoveryDraft): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.RECOVERY_DRAFT, JSON.stringify(draft));
-  } catch (err) {
-    console.error('Erro ao salvar rascunho de recuperação localmente:', err);
-  }
+  saveLocalDraft(draft.post, draft.reason, draft.error);
 }
 
 // -------------------------------------------------------------
@@ -852,24 +889,33 @@ export async function saveBlogPost(
   // Helper function to execute Supabase upsert/insert
   const executeDbSave = async (payload: Partial<BlogPost>, editing: boolean) => {
     if (!isSupabaseConfigured() || !supabase) {
-      throw new Error('Supabase não configurado');
+      const err = new Error('Supabase não configurado ou desconectado');
+      (err as any).status = 503;
+      (err as any).code = 'OFFLINE';
+      throw err;
     }
     if (editing) {
-      const { data, error } = await supabase
+      const { data, error, status } = await supabase
         .from('blog_posts')
         .update(payload)
         .eq('id', payload.id)
         .select()
         .maybeSingle();
-      if (error) throw error;
+      if (error) {
+        (error as any).status = status || (error as any).status;
+        throw error;
+      }
       return data as BlogPost;
     } else {
-      const { data, error } = await supabase
+      const { data, error, status } = await supabase
         .from('blog_posts')
         .insert([payload])
         .select()
         .maybeSingle();
-      if (error) throw error;
+      if (error) {
+        (error as any).status = status || (error as any).status;
+        throw error;
+      }
       return data as BlogPost;
     }
   };
@@ -880,7 +926,9 @@ export async function saveBlogPost(
       const savedData = await executeDbSave(post, isEditing);
       if (savedData) {
         updateLocalPostCache(savedData);
-        clearRecoveryDraft();
+        // Only clear local draft on clean, non-fallback success
+        clearLocalDraft(post.id);
+        clearLocalDraft(post.slug);
         return {
           success: true,
           post: savedData,
@@ -895,12 +943,15 @@ export async function saveBlogPost(
         payload: post,
       });
 
+      // ALWAYS guarantee local draft persistence immediately
+      saveLocalDraft(post, formatErrorReadable(parsedPrimaryError), parsedPrimaryError);
+
       const isSlugConflict =
         parsedPrimaryError.code === '23505' ||
         (parsedPrimaryError.message && parsedPrimaryError.message.toLowerCase().includes('slug')) ||
         (parsedPrimaryError.details && parsedPrimaryError.details.toLowerCase().includes('slug'));
 
-      // ATTEMPT 2: If slug conflict, automatically adjust slug and fallback to draft
+      // ATTEMPT 2: If slug conflict, automatically adjust slug and fallback to draft in DB
       if (isSlugConflict) {
         const candidateSlug = `${cleanSlug.substring(0, 240)}-rascunho-${Date.now().toString().slice(-4)}`;
         const adjustedPost: BlogPost = {
@@ -914,7 +965,7 @@ export async function saveBlogPost(
           const savedAdjusted = await executeDbSave(adjustedPost, isEditing);
           if (savedAdjusted) {
             updateLocalPostCache(savedAdjusted);
-            clearRecoveryDraft();
+            saveLocalDraft(savedAdjusted, `Slug ajustado após erro 23505 (${parsedPrimaryError.details || 'chave duplicada'})`, parsedPrimaryError);
             return {
               success: true,
               post: savedAdjusted,
@@ -922,7 +973,7 @@ export async function saveBlogPost(
               savedAsDraftFallback: true,
               slugAdjusted: true,
               error: parsedPrimaryError,
-              noticeMessage: `Não foi possível salvar com o slug original porque a URL já está em uso por outro artigo (${parsedPrimaryError.details || 'chave duplicada'}). O artigo foi salvo como rascunho com o slug ajustado "${candidateSlug}" para você revisar sem perder nada.`,
+              noticeMessage: `Erro retornado pelo Supabase: ${formatErrorReadable(parsedPrimaryError)}. O texto continua na tela e foi salvo em rascunho com o slug ajustado "${candidateSlug}" para você não perder nada.`,
             };
           }
         } catch (slugRetryErr: any) {
@@ -942,14 +993,14 @@ export async function saveBlogPost(
           const savedDraft = await executeDbSave(draftFallbackPost, isEditing);
           if (savedDraft) {
             updateLocalPostCache(savedDraft);
-            clearRecoveryDraft();
+            saveLocalDraft(savedDraft, `Publicação recusada (${formatErrorReadable(parsedPrimaryError)}), salvo como rascunho no banco`, parsedPrimaryError);
             return {
               success: true,
               post: savedDraft,
               persistedInDatabase: true,
               savedAsDraftFallback: true,
               error: parsedPrimaryError,
-              noticeMessage: `Não foi possível publicar agora pelo seguinte motivo: ${formatErrorReadable(parsedPrimaryError)}. O artigo foi salvo como rascunho no banco de dados para você revisar e corrigir com segurança.`,
+              noticeMessage: `Erro retornado pelo Supabase: ${formatErrorReadable(parsedPrimaryError)}. O texto continua na tela e foi salvo em rascunho para você não perder nada.`,
             };
           }
         } catch (draftErr: any) {
@@ -976,7 +1027,7 @@ export async function saveBlogPost(
         if (savedEssential) {
           const merged = { ...post, ...savedEssential, status: 'draft' as const };
           updateLocalPostCache(merged);
-          clearRecoveryDraft();
+          saveLocalDraft(merged, `Campos secundários omitidos no banco, salvo com dados essenciais`, parsedPrimaryError);
           return {
             success: true,
             post: merged,
@@ -984,7 +1035,7 @@ export async function saveBlogPost(
             savedAsDraftFallback: true,
             fieldsOmittedFromDb: ['meta_title', 'meta_description', 'focus_keyword', 'tags', 'author_role', 'read_time'],
             error: parsedPrimaryError,
-            noticeMessage: `O banco de dados recusou campos secundários (${formatErrorReadable(parsedPrimaryError)}). Seu artigo foi salvo com sucesso como rascunho com todos os textos e campos essenciais preservados.`,
+            noticeMessage: `Erro retornado pelo Supabase: ${formatErrorReadable(parsedPrimaryError)}. O texto continua na tela e foi salvo em rascunho com os campos essenciais para você não perder nada.`,
           };
         }
       } catch (essentialErr: any) {
@@ -993,12 +1044,7 @@ export async function saveBlogPost(
 
       // ATTEMPT 5: Local recovery draft snapshot (ensures ZERO data loss even on total DB/network failure)
       const recoveryPost: BlogPost = { ...post, status: 'draft' };
-      saveRecoveryDraft({
-        timestamp: new Date().toISOString(),
-        post: recoveryPost,
-        reason: formatErrorReadable(parsedPrimaryError),
-        error: parsedPrimaryError,
-      });
+      saveLocalDraft(recoveryPost, formatErrorReadable(parsedPrimaryError), parsedPrimaryError);
       updateLocalPostCache(recoveryPost);
 
       return {
@@ -1008,7 +1054,7 @@ export async function saveBlogPost(
         savedLocallyOnly: true,
         savedAsDraftFallback: true,
         error: parsedPrimaryError,
-        noticeMessage: `Falha na gravação do banco de dados (${formatErrorReadable(parsedPrimaryError)}). Seu artigo foi salvo em segurança como rascunho neste navegador e poderá ser recuperado a qualquer momento.`,
+        noticeMessage: `Erro retornado pelo Supabase: ${formatErrorReadable(parsedPrimaryError)}. O texto continua na tela e foi salvo em rascunho para você não perder nada.`,
       };
     }
   }
