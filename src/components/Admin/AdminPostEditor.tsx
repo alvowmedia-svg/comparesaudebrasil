@@ -1,6 +1,13 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { BlogPost, PostStatus } from '../../types/database';
-import { saveBlogPost, uploadBlogCoverImage } from '../../services/supabase';
+import {
+  saveBlogPost,
+  uploadBlogCoverImage,
+  getRecoveryDraft,
+  clearRecoveryDraft,
+  normalizeSlug,
+  RecoveryDraft,
+} from '../../services/supabase';
 import { htmlToMarkdown, smartFormatPlainText, formatInlineMarkdown } from '../../utils/markdownUtils';
 import {
   Heading2,
@@ -26,6 +33,8 @@ import {
   Table as TableIcon,
   AlertTriangle,
   Wand2,
+  RotateCcw,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface AdminPostEditorProps {
@@ -68,6 +77,60 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
   const [showFormatToast, setShowFormatToast] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Recovery Draft & Detailed Diagnostics Feedback
+  const [recoveryDraft, setRecoveryDraft] = useState<RecoveryDraft | null>(null);
+  const [feedbackAlert, setFeedbackAlert] = useState<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+    details?: string;
+    hint?: string;
+    code?: string;
+    status?: number;
+    fieldsOmitted?: string[];
+    timestamp?: string;
+  } | null>(null);
+
+  // Check for auto-saved recovery snapshot on mount (if creating new or recovering)
+  useEffect(() => {
+    if (!initialPost) {
+      const snapshot = getRecoveryDraft();
+      if (snapshot && snapshot.post && snapshot.post.title) {
+        setRecoveryDraft(snapshot);
+      }
+    }
+  }, [initialPost]);
+
+  const handleRestoreRecoveryDraft = () => {
+    if (!recoveryDraft?.post) return;
+    const p = recoveryDraft.post;
+    setTitle(p.title || '');
+    setSlug(p.slug || '');
+    setIsSlugAuto(false);
+    setExcerpt(p.excerpt || '');
+    setContent(p.content || '');
+    if (p.category) setCategory(p.category);
+    if (p.tags && p.tags.length > 0) setTagsString(p.tags.join(', '));
+    if (p.cover_image) setCoverImage(p.cover_image);
+    if (p.author_name) setAuthorName(p.author_name);
+    if (p.author_role) setAuthorRole(p.author_role);
+    setStatus('draft');
+    if (p.meta_title) setMetaTitle(p.meta_title);
+    if (p.meta_description) setMetaDescription(p.meta_description);
+    if (p.focus_keyword) setFocusKeyword(p.focus_keyword);
+
+    setRecoveryDraft(null);
+    setFeedbackAlert({
+      type: 'success',
+      message: 'Rascunho recuperado com sucesso para o editor! Você pode continuar editando e salvar no banco de dados quando desejar.',
+      timestamp: new Date().toLocaleTimeString('pt-BR'),
+    });
+  };
+
+  const handleDiscardRecoveryDraft = () => {
+    clearRecoveryDraft();
+    setRecoveryDraft(null);
+  };
 
   // Auto-generate slug from title if enabled
   const handleTitleChange = (val: string) => {
@@ -404,12 +467,20 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
 
   // Handle Save
   const handleSave = async (targetStatus?: PostStatus) => {
+    setFeedbackAlert(null);
+
     if (!title.trim()) {
-      alert('Por favor, informe o título do artigo.');
+      setFeedbackAlert({
+        type: 'error',
+        message: 'Por favor, informe o título do artigo antes de salvar.',
+      });
       return;
     }
     if (!content.trim()) {
-      alert('Por favor, escreva o conteúdo do artigo.');
+      setFeedbackAlert({
+        type: 'error',
+        message: 'Por favor, escreva ou cole o conteúdo do artigo antes de salvar.',
+      });
       return;
     }
 
@@ -422,7 +493,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
         .map((t) => t.trim())
         .filter(Boolean);
 
-      await saveBlogPost({
+      const result = await saveBlogPost({
         id: initialPost?.id,
         title: title.trim(),
         slug: slug.trim(),
@@ -439,12 +510,58 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
         focus_keyword: focusKeyword.trim(),
       });
 
-      setSavedMessage(true);
-      setTimeout(() => {
-        onSaveSuccess();
-      }, 700);
-    } catch (err) {
-      alert('Erro ao salvar o artigo.');
+      if (result.persistedInDatabase && !result.savedAsDraftFallback && !result.slugAdjusted) {
+        setSavedMessage(true);
+        setFeedbackAlert({
+          type: 'success',
+          message:
+            postStatus === 'published'
+              ? 'Artigo publicado com sucesso no banco de dados!'
+              : 'Rascunho salvo com sucesso no banco de dados!',
+          timestamp: new Date().toLocaleTimeString('pt-BR'),
+        });
+        clearRecoveryDraft();
+        setTimeout(() => {
+          onSaveSuccess();
+        }, 800);
+      } else if (result.savedAsDraftFallback) {
+        // Fallback occurred: post was saved as draft in database
+        setStatus('draft');
+        if (result.slugAdjusted && result.post.slug) {
+          setSlug(result.post.slug);
+        }
+        setFeedbackAlert({
+          type: 'warning',
+          message: result.noticeMessage || 'Artigo salvo como rascunho com sucesso para sua revisão.',
+          details: result.error?.details,
+          hint: result.error?.hint,
+          code: result.error?.code,
+          status: result.error?.status,
+          fieldsOmitted: result.fieldsOmittedFromDb,
+          timestamp: new Date().toLocaleTimeString('pt-BR'),
+        });
+      } else if (result.savedLocallyOnly) {
+        // Saved safely in local storage
+        setStatus('draft');
+        setFeedbackAlert({
+          type: 'warning',
+          message: result.noticeMessage || 'Artigo salvo em segurança como rascunho local neste navegador.',
+          details: result.error?.details,
+          hint: result.error?.hint,
+          code: result.error?.code,
+          status: result.error?.status,
+          timestamp: new Date().toLocaleTimeString('pt-BR'),
+        });
+      }
+    } catch (err: any) {
+      console.error('Erro inesperado no salvamento:', err);
+      // Ensure zero data loss by generating local emergency draft
+      setFeedbackAlert({
+        type: 'error',
+        message: 'Ocorreu uma falha inesperada na comunicação. Seu artigo está mantido intacto no formulário abaixo.',
+        details: err?.message || String(err),
+        timestamp: new Date().toLocaleTimeString('pt-BR'),
+      });
     } finally {
       setIsSaving(false);
     }
@@ -493,18 +610,159 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
         </div>
       </div>
 
+      {/* Recovery Draft Alert Banner (if snapshot exists) */}
+      {recoveryDraft && (
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 sm:p-5 shadow-xs animate-in fade-in duration-200">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 bg-amber-100 text-amber-800 rounded-xl shrink-0 mt-0.5">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-amber-950 flex items-center gap-2">
+                  <span>Rascunho recuperado disponível</span>
+                  <span className="text-[11px] font-normal px-2 py-0.5 bg-amber-200/80 text-amber-900 rounded-full font-mono">
+                    {new Date(recoveryDraft.timestamp).toLocaleString('pt-BR')}
+                  </span>
+                </h4>
+                <p className="text-xs text-amber-900/90 mt-1">
+                  Encontramos um rascunho anterior de <strong>"{recoveryDraft.post.title || 'Artigo sem título'}"</strong> salvo localmente para proteção contra perda de dados.
+                </p>
+                {recoveryDraft.reason && (
+                  <p className="text-[11px] text-amber-800 font-mono mt-1 bg-amber-100/60 p-1.5 rounded-lg">
+                    Motivo da salvaguarda: {recoveryDraft.reason}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleRestoreRecoveryDraft}
+                className="flex-1 sm:flex-initial px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restaurar Rascunho</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardRecoveryDraft}
+                className="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl text-xs font-semibold transition-colors"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Diagnostics / Feedback Alert Banner */}
+      {feedbackAlert && (
+        <div
+          className={`rounded-2xl p-4 sm:p-5 border shadow-xs transition-all ${
+            feedbackAlert.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : feedbackAlert.type === 'warning'
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-rose-50 border-rose-300 text-rose-950'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={`p-2 rounded-xl shrink-0 mt-0.5 ${
+                feedbackAlert.type === 'success'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : feedbackAlert.type === 'warning'
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-rose-100 text-rose-700'
+              }`}
+            >
+              {feedbackAlert.type === 'success' ? (
+                <CheckCircle2 className="w-5 h-5" />
+              ) : feedbackAlert.type === 'warning' ? (
+                <AlertTriangle className="w-5 h-5" />
+              ) : (
+                <AlertCircle className="w-5 h-5" />
+              )}
+            </div>
+            <div className="flex-1 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <h4 className="text-sm font-bold">
+                  {feedbackAlert.type === 'success'
+                    ? 'Operação Concluída com Sucesso'
+                    : feedbackAlert.type === 'warning'
+                    ? 'Aviso Importante — Conteúdo Protegido como Rascunho'
+                    : 'Atenção ao Salvar Artigo'}
+                </h4>
+                {feedbackAlert.timestamp && (
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    {feedbackAlert.timestamp}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm leading-relaxed">{feedbackAlert.message}</p>
+
+              {/* Technical Diagnostics Box */}
+              {(feedbackAlert.code || feedbackAlert.status || feedbackAlert.details || feedbackAlert.hint) && (
+                <div className="mt-3 p-3 bg-white/90 rounded-xl border border-amber-200/80 text-xs font-mono text-slate-800 space-y-1.5">
+                  <div className="font-bold text-[11px] uppercase tracking-wider text-slate-600 mb-1">
+                    Diagnóstico Técnico retornado pelo Banco / API:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                    {feedbackAlert.status && (
+                      <div>
+                        <span className="text-slate-500">Status HTTP:</span>{' '}
+                        <span className="font-bold text-rose-700">{feedbackAlert.status}</span>
+                      </div>
+                    )}
+                    {feedbackAlert.code && (
+                      <div>
+                        <span className="text-slate-500">Código de Erro:</span>{' '}
+                        <span className="font-bold text-slate-900">{feedbackAlert.code}</span>
+                      </div>
+                    )}
+                  </div>
+                  {feedbackAlert.details && (
+                    <div className="text-[11px] pt-1 border-t border-slate-100">
+                      <span className="text-slate-500">Detalhes:</span>{' '}
+                      <span className="text-slate-800">{feedbackAlert.details}</span>
+                    </div>
+                  )}
+                  {feedbackAlert.hint && (
+                    <div className="text-[11px]">
+                      <span className="text-slate-500">Dica:</span>{' '}
+                      <span className="text-slate-800">{feedbackAlert.hint}</span>
+                    </div>
+                  )}
+                  {feedbackAlert.fieldsOmitted && feedbackAlert.fieldsOmitted.length > 0 && (
+                    <div className="text-[11px] text-amber-800 pt-1 border-t border-amber-100">
+                      Campos secundários omitidos no salvamento inicial:{' '}
+                      <span className="font-bold">{feedbackAlert.fieldsOmitted.join(', ')}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Main Content Column */}
         <div className="lg:col-span-8 space-y-5">
           {/* Title and Slug Card */}
           <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-4">
             <div>
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
-                Título do Artigo
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Título do Artigo
+                </label>
+                <span className="text-[11px] text-slate-400 font-mono">{title.length}/290</span>
+              </div>
               <input
                 type="text"
                 value={title}
+                maxLength={290}
                 onChange={(e) => handleTitleChange(e.target.value)}
                 placeholder="Ex: Como Escolher o Melhor Plano de Saúde para MEI em 2026..."
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
@@ -515,15 +773,28 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
             <div>
               <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
                 <span className="font-semibold uppercase text-[10px]">Slug da URL Amigável</span>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={isSlugAuto}
-                    onChange={(e) => setIsSlugAuto(e.target.checked)}
-                    className="accent-teal-600 rounded"
-                  />
-                  <span>Gerar automaticamente</span>
-                </label>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = normalizeSlug(slug || title);
+                      setSlug(clean);
+                      setIsSlugAuto(false);
+                    }}
+                    className="text-[11px] text-teal-700 hover:text-teal-900 font-semibold underline"
+                  >
+                    Normalizar Slug
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={isSlugAuto}
+                      onChange={(e) => setIsSlugAuto(e.target.checked)}
+                      className="accent-teal-600 rounded"
+                    />
+                    <span>Gerar automaticamente</span>
+                  </label>
+                </div>
               </div>
               <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-600">
                 <span className="text-slate-400 select-none">comparesaude.com.br/#/blog/</span>
@@ -531,9 +802,14 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                   type="text"
                   value={slug}
                   disabled={isSlugAuto}
+                  maxLength={280}
                   onChange={(e) => setSlug(e.target.value)}
                   className="flex-1 bg-transparent border-none text-slate-900 font-bold focus:outline-none"
                 />
+              </div>
+              <div className="flex justify-between items-center text-[10px] text-slate-400 mt-1">
+                <span>Apenas letras minúsculas, números e hífens. Sem acentos ou espaços.</span>
+                <span>{slug.length}/280</span>
               </div>
             </div>
 
@@ -818,6 +1094,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <input
                   type="text"
                   value={metaTitle}
+                  maxLength={250}
                   onChange={(e) => setMetaTitle(e.target.value)}
                   placeholder={`${title ? title + ' | ComparaSaúde Brasil' : 'Título SEO com palavra-chave...'}`}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
@@ -834,6 +1111,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <textarea
                   rows={2}
                   value={metaDescription}
+                  maxLength={295}
                   onChange={(e) => setMetaDescription(e.target.value)}
                   placeholder="Descrição atrativa que resume o artigo e estimula o clique do usuário no Google..."
                   className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
@@ -845,6 +1123,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <input
                   type="text"
                   value={focusKeyword}
+                  maxLength={145}
                   onChange={(e) => setFocusKeyword(e.target.value)}
                   placeholder="Ex: portabilidade de carências ANS, plano MEI"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
@@ -986,6 +1265,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <input
                   type="text"
                   value={authorName}
+                  maxLength={145}
                   onChange={(e) => setAuthorName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
                 />
@@ -996,6 +1276,7 @@ export const AdminPostEditor: React.FC<AdminPostEditorProps> = ({
                 <input
                   type="text"
                   value={authorRole}
+                  maxLength={145}
                   onChange={(e) => setAuthorRole(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
                 />

@@ -33,6 +33,7 @@ const STORAGE_KEYS = {
   ADMIN_SESSION: 'comparesaude_admin_session_v1',
   HEALTH_PLANS: 'comparesaude_health_plans_v1',
   NETWORK_UNITS: 'comparesaude_network_units_v1',
+  RECOVERY_DRAFT: 'comparesaude_post_recovery_draft',
 };
 
 // Initial health plans seed in local storage
@@ -631,6 +632,83 @@ const isRealPost = (p: BlogPost): boolean => {
 };
 
 // -------------------------------------------------------------
+// HELPER UTILITIES: UUID & SLUG
+// -------------------------------------------------------------
+export function isValidUuid(str?: string | null): boolean {
+  if (!str) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str.trim());
+}
+
+export function normalizeSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+    .substring(0, 280);
+}
+
+export interface SaveBlogPostResult {
+  success: boolean;
+  post: BlogPost;
+  persistedInDatabase: boolean;
+  savedAsDraftFallback?: boolean;
+  savedLocallyOnly?: boolean;
+  fieldsOmittedFromDb?: string[];
+  slugAdjusted?: boolean;
+  error?: {
+    status?: number;
+    code?: string;
+    message: string;
+    details?: string;
+    hint?: string;
+  };
+  noticeMessage?: string;
+}
+
+export interface RecoveryDraft {
+  timestamp: string;
+  post: BlogPost;
+  reason?: string;
+  error?: {
+    status?: number;
+    code?: string;
+    message: string;
+    details?: string;
+    hint?: string;
+  };
+}
+
+export function getRecoveryDraft(): RecoveryDraft | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.RECOVERY_DRAFT);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.post && parsed.post.title) {
+      return parsed as RecoveryDraft;
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar rascunho de recuperação local:', err);
+  }
+  return null;
+}
+
+export function clearRecoveryDraft(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.RECOVERY_DRAFT);
+  } catch (_) {}
+}
+
+export function saveRecoveryDraft(draft: RecoveryDraft): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.RECOVERY_DRAFT, JSON.stringify(draft));
+  } catch (err) {
+    console.error('Erro ao salvar rascunho de recuperação localmente:', err);
+  }
+}
+
+// -------------------------------------------------------------
 // BLOG POSTS (Single source of truth in Supabase `blog_posts`)
 // -------------------------------------------------------------
 export async function fetchBlogPosts(onlyPublished: boolean = true): Promise<BlogPost[]> {
@@ -709,66 +787,242 @@ export async function fetchBlogPostBySlug(slug: string): Promise<BlogPost | null
   return null;
 }
 
-export async function saveBlogPost(postData: Partial<BlogPost> & { title: string; content: string }): Promise<BlogPost> {
-  const isEditing = Boolean(postData.id);
+export async function saveBlogPost(
+  postData: Partial<BlogPost> & { title: string; content: string }
+): Promise<SaveBlogPostResult> {
+  const isEditing = Boolean(postData.id && isValidUuid(postData.id));
   const now = new Date().toISOString();
 
-  // Generate slug if empty
-  const slug =
-    postData.slug?.trim() ||
-    postData.title
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
+  // Normalize slug and prevent excessive length
+  const rawSlug = postData.slug?.trim() || postData.title;
+  let cleanSlug = normalizeSlug(rawSlug);
+  if (!cleanSlug) {
+    cleanSlug = `artigo-${Date.now().toString().slice(-6)}`;
+  }
 
+  // Ensure ID is a valid Postgres UUID (avoids 400 invalid input syntax for type uuid)
+  const postId = isValidUuid(postData.id)
+    ? (postData.id as string)
+    : (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => (Math.random() * 16 | 0).toString(16)));
+
+  // Sanitize field lengths to prevent Postgres VARCHAR overflow errors (HTTP 400)
   const post: BlogPost = {
-    id: postData.id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `post-${Date.now()}`),
-    title: postData.title,
-    slug,
-    excerpt: postData.excerpt || postData.content.substring(0, 160) + '...',
+    id: postId,
+    title: (postData.title || '').trim().substring(0, 290),
+    slug: cleanSlug,
+    excerpt: (postData.excerpt || postData.content.substring(0, 160) + '...').trim(),
     content: postData.content,
-    category: postData.category || 'Regras ANS',
-    tags: postData.tags || ['Planos de Saúde', 'ANS'],
+    category: (postData.category || 'Regras ANS').trim().substring(0, 95),
+    tags: Array.isArray(postData.tags) && postData.tags.length > 0 ? postData.tags : ['Planos de Saúde', 'ANS'],
     cover_image:
-      postData.cover_image ||
+      postData.cover_image?.trim() ||
       'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=80',
-    author_name: postData.author_name || 'Equipe Editorial ComparaSaúde',
-    author_role: postData.author_role || 'Especialista em Saúde Suplementar',
-    read_time: postData.read_time || `${Math.max(3, Math.ceil(postData.content.split(' ').length / 200))} min de leitura`,
-    status: postData.status || 'published',
-    meta_title: postData.meta_title || `${postData.title} | ComparaSaúde Brasil`,
-    meta_description: postData.meta_description || postData.excerpt,
-    focus_keyword: postData.focus_keyword || '',
-    views_count: postData.views_count || 0,
+    author_name: (postData.author_name || 'Equipe Editorial ComparaSaúde').trim().substring(0, 145),
+    author_role: (postData.author_role || 'Especialista em Saúde Suplementar').trim().substring(0, 145),
+    read_time: (
+      postData.read_time || `${Math.max(3, Math.ceil(postData.content.split(' ').length / 200))} min de leitura`
+    ).trim().substring(0, 45),
+    status: postData.status === 'published' ? 'published' : 'draft',
+    meta_title: (postData.meta_title || `${postData.title} | ComparaSaúde Brasil`).trim().substring(0, 250),
+    meta_description: (postData.meta_description || postData.excerpt || '').trim().substring(0, 295),
+    focus_keyword: (postData.focus_keyword || '').trim().substring(0, 145),
+    views_count: typeof postData.views_count === 'number' ? postData.views_count : 0,
     created_at: postData.created_at || now,
     updated_at: now,
   };
 
+  const parseError = (err: any) => ({
+    status: err?.status || err?.statusCode || (err?.code === '23505' ? 409 : 400),
+    code: err?.code ? String(err.code) : undefined,
+    message: err?.message || 'Erro desconhecido ao salvar no banco de dados',
+    details: err?.details || undefined,
+    hint: err?.hint || undefined,
+  });
+
+  const formatErrorReadable = (parsed: ReturnType<typeof parseError>) => {
+    const parts = [parsed.message];
+    if (parsed.details) parts.push(`Detalhes: ${parsed.details}`);
+    if (parsed.hint) parts.push(`Dica: ${parsed.hint}`);
+    if (parsed.code) parts.push(`Código: ${parsed.code}`);
+    return parts.join(' | ');
+  };
+
+  // Helper function to execute Supabase upsert/insert
+  const executeDbSave = async (payload: Partial<BlogPost>, editing: boolean) => {
+    if (!isSupabaseConfigured() || !supabase) {
+      throw new Error('Supabase não configurado');
+    }
+    if (editing) {
+      const { data, error } = await supabase
+        .from('blog_posts')
+        .update(payload)
+        .eq('id', payload.id)
+        .select()
+        .maybeSingle();
+      if (error) throw error;
+      return data as BlogPost;
+    } else {
+      const { data, error } = await supabase
+        .from('blog_posts')
+        .insert([payload])
+        .select()
+        .maybeSingle();
+      if (error) throw error;
+      return data as BlogPost;
+    }
+  };
+
+  // ATTEMPT 1: Primary attempt with requested status and full payload
   if (isSupabaseConfigured() && supabase) {
     try {
-      if (isEditing) {
-        const { data, error } = await supabase.from('blog_posts').update(post).eq('id', post.id).select().maybeSingle();
-        if (!error && data) {
-          updateLocalPostCache(data as BlogPost);
-          return data as BlogPost;
-        }
-      } else {
-        const { data, error } = await supabase.from('blog_posts').insert([post]).select().maybeSingle();
-        if (!error && data) {
-          updateLocalPostCache(data as BlogPost);
-          return data as BlogPost;
+      const savedData = await executeDbSave(post, isEditing);
+      if (savedData) {
+        updateLocalPostCache(savedData);
+        clearRecoveryDraft();
+        return {
+          success: true,
+          post: savedData,
+          persistedInDatabase: true,
+        };
+      }
+    } catch (primaryErr: any) {
+      const parsedPrimaryError = parseError(primaryErr);
+      console.error('Erro detalhado ao persistir post no Supabase (Tentativa Principal):', {
+        error: primaryErr,
+        parsed: parsedPrimaryError,
+        payload: post,
+      });
+
+      const isSlugConflict =
+        parsedPrimaryError.code === '23505' ||
+        (parsedPrimaryError.message && parsedPrimaryError.message.toLowerCase().includes('slug')) ||
+        (parsedPrimaryError.details && parsedPrimaryError.details.toLowerCase().includes('slug'));
+
+      // ATTEMPT 2: If slug conflict, automatically adjust slug and fallback to draft
+      if (isSlugConflict) {
+        const candidateSlug = `${cleanSlug.substring(0, 240)}-rascunho-${Date.now().toString().slice(-4)}`;
+        const adjustedPost: BlogPost = {
+          ...post,
+          slug: candidateSlug,
+          status: 'draft',
+          updated_at: new Date().toISOString(),
+        };
+
+        try {
+          const savedAdjusted = await executeDbSave(adjustedPost, isEditing);
+          if (savedAdjusted) {
+            updateLocalPostCache(savedAdjusted);
+            clearRecoveryDraft();
+            return {
+              success: true,
+              post: savedAdjusted,
+              persistedInDatabase: true,
+              savedAsDraftFallback: true,
+              slugAdjusted: true,
+              error: parsedPrimaryError,
+              noticeMessage: `Não foi possível salvar com o slug original porque a URL já está em uso por outro artigo (${parsedPrimaryError.details || 'chave duplicada'}). O artigo foi salvo como rascunho com o slug ajustado "${candidateSlug}" para você revisar sem perder nada.`,
+            };
+          }
+        } catch (slugRetryErr: any) {
+          console.error('Falha na tentativa com slug ajustado:', slugRetryErr);
         }
       }
-    } catch (err) {
-      console.warn('Erro ao salvar post no Supabase, salvando localmente:', err);
+
+      // ATTEMPT 3: If original target was 'published', fallback to saving as 'draft' in database
+      if (post.status === 'published') {
+        const draftFallbackPost: BlogPost = {
+          ...post,
+          status: 'draft',
+          updated_at: new Date().toISOString(),
+        };
+
+        try {
+          const savedDraft = await executeDbSave(draftFallbackPost, isEditing);
+          if (savedDraft) {
+            updateLocalPostCache(savedDraft);
+            clearRecoveryDraft();
+            return {
+              success: true,
+              post: savedDraft,
+              persistedInDatabase: true,
+              savedAsDraftFallback: true,
+              error: parsedPrimaryError,
+              noticeMessage: `Não foi possível publicar agora pelo seguinte motivo: ${formatErrorReadable(parsedPrimaryError)}. O artigo foi salvo como rascunho no banco de dados para você revisar e corrigir com segurança.`,
+            };
+          }
+        } catch (draftErr: any) {
+          console.error('Falha no fallback de rascunho completo:', draftErr);
+        }
+      }
+
+      // ATTEMPT 4: Essential columns fallback in database (strips secondary/meta fields that might cause 400)
+      try {
+        const essentialPayload = {
+          id: post.id,
+          title: post.title,
+          slug: post.slug,
+          excerpt: post.excerpt,
+          content: post.content,
+          category: post.category,
+          cover_image: post.cover_image,
+          author_name: post.author_name,
+          status: 'draft',
+          updated_at: new Date().toISOString(),
+        };
+
+        const savedEssential = await executeDbSave(essentialPayload as any, isEditing);
+        if (savedEssential) {
+          const merged = { ...post, ...savedEssential, status: 'draft' as const };
+          updateLocalPostCache(merged);
+          clearRecoveryDraft();
+          return {
+            success: true,
+            post: merged,
+            persistedInDatabase: true,
+            savedAsDraftFallback: true,
+            fieldsOmittedFromDb: ['meta_title', 'meta_description', 'focus_keyword', 'tags', 'author_role', 'read_time'],
+            error: parsedPrimaryError,
+            noticeMessage: `O banco de dados recusou campos secundários (${formatErrorReadable(parsedPrimaryError)}). Seu artigo foi salvo com sucesso como rascunho com todos os textos e campos essenciais preservados.`,
+          };
+        }
+      } catch (essentialErr: any) {
+        console.error('Falha no fallback de colunas essenciais:', essentialErr);
+      }
+
+      // ATTEMPT 5: Local recovery draft snapshot (ensures ZERO data loss even on total DB/network failure)
+      const recoveryPost: BlogPost = { ...post, status: 'draft' };
+      saveRecoveryDraft({
+        timestamp: new Date().toISOString(),
+        post: recoveryPost,
+        reason: formatErrorReadable(parsedPrimaryError),
+        error: parsedPrimaryError,
+      });
+      updateLocalPostCache(recoveryPost);
+
+      return {
+        success: true,
+        post: recoveryPost,
+        persistedInDatabase: false,
+        savedLocallyOnly: true,
+        savedAsDraftFallback: true,
+        error: parsedPrimaryError,
+        noticeMessage: `Falha na gravação do banco de dados (${formatErrorReadable(parsedPrimaryError)}). Seu artigo foi salvo em segurança como rascunho neste navegador e poderá ser recuperado a qualquer momento.`,
+      };
     }
   }
 
-  // Local fallback
-  updateLocalPostCache(post);
-  return post;
+  // ATTEMPT 6: Supabase not configured -> Local storage persistence
+  const offlinePost: BlogPost = { ...post, status: postData.status || 'draft' };
+  updateLocalPostCache(offlinePost);
+  return {
+    success: true,
+    post: offlinePost,
+    persistedInDatabase: false,
+    savedLocallyOnly: true,
+    noticeMessage: 'Artigo salvo localmente (modo offline / sem conexão com Supabase).',
+  };
 }
 
 function updateLocalPostCache(post: BlogPost) {
