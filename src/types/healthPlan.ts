@@ -18,6 +18,8 @@ export type AnsAgeBracket =
   | '54-58'
   | '59+';
 
+export type AgePriceMap = Partial<Record<AnsAgeBracket, number>>;
+
 export interface Beneficiary {
   id: string;
   name: string;
@@ -121,4 +123,10 @@ export interface HealthPlanDefinition {
   telemedicine: boolean;
   travelInsurance: boolean;
   regions: string[]; // UFs supported
+  minEligibleAge?: number; // Ex: 44 para MedSênior
+  tablePrices?: AgePriceMap;
+  tablePricesByCopay?: {
+    com_coparticipacao?: AgePriceMap;
+    sem_coparticipacao?: AgePriceMap;
+  };
 }

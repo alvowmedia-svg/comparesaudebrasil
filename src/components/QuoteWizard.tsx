@@ -34,6 +34,7 @@ import {
 } from '../types/healthPlan';
 import { BRAZILIAN_STATES, HEALTH_PLANS_DATABASE } from '../data/healthPlans';
 import {
+  calculateAllPlanQuotes,
   calculateSinglePlanQuote,
   getAnsAgeBracket,
 } from '../utils/pricingEngine';
@@ -383,7 +384,12 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
 
   // Passo 4: Planos calculados
   const calculatedQuotes: CalculatedPlanQuote[] = useMemo(() => {
-    let quotes = HEALTH_PLANS_DATABASE.map((plan) => calculateSinglePlanQuote(plan, currentInput));
+    let quotes = calculateAllPlanQuotes(HEALTH_PLANS_DATABASE, currentInput);
+    if (!quotes || quotes.length === 0) {
+      quotes = HEALTH_PLANS_DATABASE.filter(
+        (plan) => !plan.minEligibleAge || currentInput.beneficiaries.every((b) => b.age >= plan.minEligibleAge!)
+      ).map((plan) => calculateSinglePlanQuote(plan, currentInput));
+    }
 
     if (selectedPriority === 'menor_preco') {
       quotes.sort((a, b) => a.totalMonthlyPrice - b.totalMonthlyPrice);

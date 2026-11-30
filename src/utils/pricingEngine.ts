@@ -182,22 +182,64 @@ export function calculateSinglePlanQuote(
 
   const perBeneficiaryBreakdown: PlanPricingBreakdown[] = input.beneficiaries.map((beneficiary) => {
     const bracket = getAnsAgeBracket(beneficiary.age);
-    const bracketFactor = ANS_BRACKET_FACTORS[bracket];
 
-    // Base price without discount (individual, no copay, infirmary)
-    const rawIndividualPrice = plan.baseIndex0to18 * bracketFactor * stateMultiplier;
+    // 1. Check if exact table price exists for this bracket
+    let exactBracketPrice: number | undefined;
 
-    // Calculated price applying all user conditions
-    const finalPrice =
-      rawIndividualPrice *
-      contractMultiplier *
-      copayMultiplier *
-      accommodationMultiplier *
-      coverageMultiplier;
+    if (plan.tablePricesByCopay) {
+      exactBracketPrice = plan.tablePricesByCopay[input.copay]?.[bracket];
+      // Fallback between copay options if one is missing
+      if (exactBracketPrice === undefined) {
+        if (input.copay === 'com_coparticipacao' && plan.tablePricesByCopay.sem_coparticipacao?.[bracket]) {
+          exactBracketPrice = Math.round(plan.tablePricesByCopay.sem_coparticipacao[bracket]! * 0.76 * 100) / 100;
+        } else if (input.copay === 'sem_coparticipacao' && plan.tablePricesByCopay.com_coparticipacao?.[bracket]) {
+          exactBracketPrice = Math.round((plan.tablePricesByCopay.com_coparticipacao[bracket]! / 0.76) * 100) / 100;
+        }
+      }
+    }
 
-    const roundedPrice = Math.round(finalPrice);
+    if (exactBracketPrice === undefined && plan.tablePrices) {
+      exactBracketPrice = plan.tablePrices[bracket];
+    }
+
+    let finalPrice = 0;
+    let rawIndividualPrice = 0;
+
+    if (exactBracketPrice !== undefined) {
+      // The commercial reference table is given for the plan's native accommodation and PME / standard modality
+      let accomAdj = 1.0;
+      const isNativeApartamento = plan.availableAccommodations.length === 1 && plan.availableAccommodations[0] === 'apartamento';
+      const isNativeEnfermaria = plan.availableAccommodations.length === 1 && plan.availableAccommodations[0] === 'enfermaria';
+      if (isNativeEnfermaria && input.accommodation === 'apartamento') {
+        accomAdj = 1.22;
+      } else if (isNativeApartamento && input.accommodation === 'enfermaria') {
+        accomAdj = 0.82;
+      }
+
+      let contractAdj = 1.0;
+      if (input.contractType === 'individual' && plan.operatorId !== 'medsenior') {
+        contractAdj = 1.25;
+      } else if (input.contractType === 'adesao') {
+        contractAdj = 1.05;
+      }
+
+      finalPrice = exactBracketPrice * accomAdj * contractAdj;
+      rawIndividualPrice = exactBracketPrice * 1.25 * accomAdj;
+    } else {
+      // Actuarial formula fallback
+      const bracketFactor = ANS_BRACKET_FACTORS[bracket];
+      rawIndividualPrice = plan.baseIndex0to18 * bracketFactor * stateMultiplier;
+      finalPrice =
+        rawIndividualPrice *
+        contractMultiplier *
+        copayMultiplier *
+        accommodationMultiplier *
+        coverageMultiplier;
+    }
+
+    const roundedPrice = Math.round(finalPrice * 100) / 100;
     totalMonthlyPrice += roundedPrice;
-    individualBaselineTotal += Math.round(rawIndividualPrice * accommodationMultiplier);
+    individualBaselineTotal += Math.round(rawIndividualPrice * 100) / 100;
 
     return {
       beneficiaryId: beneficiary.id,
@@ -205,17 +247,17 @@ export function calculateSinglePlanQuote(
       relationship: beneficiary.relationship,
       age: beneficiary.age,
       ageBracket: bracket,
-      basePrice: Math.round(rawIndividualPrice),
+      basePrice: Math.round(rawIndividualPrice * 100) / 100,
       calculatedPrice: roundedPrice,
     };
   });
 
   // Calculate market price range (Min and Max standard market dispersion)
-  const priceRangeMin = Math.round(totalMonthlyPrice * 0.94);
-  const priceRangeMax = Math.round(totalMonthlyPrice * 1.08);
+  const priceRangeMin = Math.round(totalMonthlyPrice * 0.94 * 100) / 100;
+  const priceRangeMax = Math.round(totalMonthlyPrice * 1.08 * 100) / 100;
 
   // Calculate savings vs pure individual contract without copay
-  const savingsVsIndividual = Math.max(0, individualBaselineTotal - totalMonthlyPrice);
+  const savingsVsIndividual = Math.max(0, Math.round((individualBaselineTotal - totalMonthlyPrice) * 100) / 100);
 
   return {
     planId: plan.id,
@@ -241,7 +283,7 @@ export function calculateSinglePlanQuote(
     keyHighlights: plan.highlights,
     telemedicine: plan.telemedicine,
     travelInsurance: plan.travelInsurance,
-    totalMonthlyPrice,
+    totalMonthlyPrice: Math.round(totalMonthlyPrice * 100) / 100,
     priceRangeMin,
     priceRangeMax,
     perBeneficiaryBreakdown,
@@ -259,12 +301,19 @@ export function calculateAllPlanQuotes(
   // Filter compatible plans
   const compatiblePlans = allPlans.filter((plan) => {
     // Check if plan serves this UF
-    if (!plan.regions.includes(input.state)) {
+    if (input.state && plan.regions && plan.regions.length > 0 && !plan.regions.includes(input.state)) {
       return false;
     }
 
+    // Check MedSênior and minimum eligible age rules
+    if (plan.minEligibleAge || plan.operatorId === 'medsenior') {
+      const minAge = plan.minEligibleAge || 44;
+      const isEligible = input.beneficiaries.length > 0 && input.beneficiaries.every((b) => b.age >= minAge);
+      if (!isEligible) return false;
+    }
+
     // Check if contract type is available for this plan
-    if (!plan.availableContracts.includes(input.contractType)) {
+    if (plan.availableContracts && !plan.availableContracts.includes(input.contractType)) {
       return false;
     }
 
