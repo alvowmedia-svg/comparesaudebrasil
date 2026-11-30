@@ -21,7 +21,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'Amil',
       logoUrl: '/logos/logo-amil.jpg',
       regAns: 'ANS nº 326305',
-      scaleClass: 'scale-105',
+      scaleClass: 'scale-100',
     },
     {
       id: 'bradesco',
@@ -107,7 +107,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
             <div
               key={`${op.id}-${index}`}
               onClick={() => handleClick(op.id)}
-              className="group shrink-0 cursor-pointer bg-white hover:bg-slate-50/90 p-2 sm:p-2.5 rounded-2xl border border-slate-200/90 hover:border-teal-400 shadow-2xs hover:shadow-md transition-all flex items-center justify-center min-w-[170px] sm:min-w-[210px] h-[72px] sm:h-[82px] active:scale-[0.98] overflow-hidden"
+              className="group shrink-0 cursor-pointer bg-white hover:bg-slate-50/90 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl border border-slate-200/90 hover:border-teal-400 shadow-2xs hover:shadow-md transition-all flex items-center justify-center min-w-[170px] sm:min-w-[210px] h-[72px] sm:h-[82px] active:scale-[0.98] overflow-hidden"
               title={`Ver planos e coberturas da ${op.name}`}
             >
               <img
@@ -115,7 +115,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
                 alt={op.alt}
                 loading="lazy"
                 decoding="async"
-                className={`w-full h-full max-h-[72%] sm:max-h-[78%] max-w-[84%] object-contain select-none transition-transform duration-200 group-hover:scale-105 pointer-events-none ${op.scaleClass || ''}`}
+                className={`w-full h-full max-h-[54px] sm:max-h-[64px] max-w-[145px] sm:max-w-[180px] object-contain select-none transition-transform duration-200 group-hover:scale-105 pointer-events-none ${op.scaleClass || ''}`}
               />
             </div>
           ))}
