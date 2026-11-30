@@ -21,7 +21,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'Amil',
       logoUrl: '/logos/logo-amil.jpg',
       regAns: 'ANS nº 326305',
-      scaleClass: 'max-h-8 sm:max-h-10 scale-95',
+      scaleClass: 'scale-105',
     },
     {
       id: 'bradesco',
@@ -29,7 +29,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'Bradesco Saúde',
       logoUrl: '/logos/logo-bradesco.jpg',
       regAns: 'ANS nº 005711',
-      scaleClass: 'max-h-9 sm:max-h-11',
+      scaleClass: 'scale-100',
     },
     {
       id: 'hapvida',
@@ -37,7 +37,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'Hapvida Saúde e Odontologia',
       logoUrl: '/logos/logo-hapvida.jpg',
       regAns: 'ANS nº 368253',
-      scaleClass: 'max-h-9 sm:max-h-11',
+      scaleClass: 'scale-105',
     },
     {
       id: 'medsenior',
@@ -45,7 +45,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'MedSênior',
       logoUrl: '/logos/logo-medsenior.jpg',
       regAns: 'ANS nº 419141',
-      scaleClass: 'max-h-9 sm:max-h-11',
+      scaleClass: 'scale-100',
     },
     {
       id: 'portoseguro',
@@ -53,7 +53,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'Porto Saúde',
       logoUrl: '/logos/logo-porto-saude.jpg',
       regAns: 'ANS nº 000582',
-      scaleClass: 'max-h-9 sm:max-h-11',
+      scaleClass: 'scale-100',
     },
     {
       id: 'sulamerica',
@@ -61,7 +61,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
       alt: 'SulAmérica Saúde',
       logoUrl: '/logos/thumb_sulamerica.png',
       regAns: 'ANS nº 006246',
-      scaleClass: 'max-h-9 sm:max-h-11',
+      scaleClass: 'scale-100',
     },
   ];
 
@@ -107,7 +107,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
             <div
               key={`${op.id}-${index}`}
               onClick={() => handleClick(op.id)}
-              className="group shrink-0 cursor-pointer bg-white hover:bg-slate-50/90 py-2.5 px-4 sm:px-6 rounded-2xl border border-slate-200/90 hover:border-teal-400 shadow-2xs hover:shadow-md transition-all flex items-center justify-center min-w-[170px] sm:min-w-[210px] h-[72px] sm:h-[82px] active:scale-[0.98]"
+              className="group shrink-0 cursor-pointer bg-white hover:bg-slate-50/90 p-2 sm:p-2.5 rounded-2xl border border-slate-200/90 hover:border-teal-400 shadow-2xs hover:shadow-md transition-all flex items-center justify-center min-w-[170px] sm:min-w-[210px] h-[72px] sm:h-[82px] active:scale-[0.98] overflow-hidden"
               title={`Ver planos e coberturas da ${op.name}`}
             >
               <img
@@ -115,7 +115,7 @@ export const PartnerOperatorsBar: React.FC<PartnerOperatorsBarProps> = ({ onSele
                 alt={op.alt}
                 loading="lazy"
                 decoding="async"
-                className={`w-auto max-w-[140px] sm:max-w-[170px] object-contain transition-transform duration-200 group-hover:scale-105 pointer-events-none ${op.scaleClass || 'max-h-9 sm:max-h-11'}`}
+                className={`w-full h-full max-h-[72%] sm:max-h-[78%] max-w-[84%] object-contain select-none transition-transform duration-200 group-hover:scale-105 pointer-events-none ${op.scaleClass || ''}`}
               />
             </div>
           ))}
