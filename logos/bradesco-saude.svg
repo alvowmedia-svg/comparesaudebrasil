@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 44" fill="none">
+  <!-- Bradesco Logo Vector -->
+  <!-- Geometric Tree/Connection Emblem in Red -->
+  <g fill="#CC092F">
+    <!-- Center stem -->
+    <path d="M16 26.5V36h3.5V26.5a7 7 0 0 0-3.5 0z"/>
+    <!-- Left branch -->
+    <path d="M9.5 28.2a12.5 12.5 0 0 1 6.5-6.8v-3.7A16.2 16.2 0 0 0 6 25.5v2.7h3.5z"/>
+    <circle cx="8" cy="11.5" r="3.2"/>
+    <!-- Right branch -->
+    <path d="M22.5 28.2a12.5 12.5 0 0 0-6.5-6.8v-3.7A16.2 16.2 0 0 1 26 25.5v2.7h-3.5z"/>
+    <circle cx="24" cy="11.5" r="3.2"/>
+    <!-- Center top circle -->
+    <circle cx="16" cy="6" r="3.2"/>
+  </g>
+  <!-- Wordmark Bradesco -->
+  <text x="35" y="24" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="800" fill="#CC092F" letter-spacing="-0.5">bradesco</text>
+  <!-- Submark saúde -->
+  <text x="36" y="36" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#475569" letter-spacing="1.5">SAÚDE</text>
+</svg>

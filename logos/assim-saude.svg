@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 44" fill="none">
+  <!-- Assim Saúde Logo Vector -->
+  <!-- Cross/Ribbon Health Emblem -->
+  <g>
+    <!-- Blue Ribbon Curve -->
+    <path d="M12 8c4.5 0 8 3.5 8 8 0 3-1.5 5.5-4 7l7 11h-5l-5.5-9H10v9H6V8h6zm0 13c2.5 0 4.5-2 4.5-4.5S14.5 12 12 12h-2v9h2z" fill="#0B4A8E"/>
+    <!-- Yellow Health Arc -->
+    <path d="M22 13a7.5 7.5 0 0 1 0 10.5l-2.5-2.5a4 4 0 0 0 0-5.5l2.5-2.5z" fill="#F5A623"/>
+    <circle cx="25" cy="18" r="2.5" fill="#F5A623"/>
+  </g>
+  <!-- Wordmark ASSIM -->
+  <text x="32" y="24" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="900" fill="#0B4A8E" letter-spacing="0.5">ASSIM</text>
+  <!-- Submark saúde -->
+  <text x="33" y="36" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#F5A623" letter-spacing="1.5">SAÚDE</text>
+</svg>
