@@ -5,9 +5,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
-  Check,
   CheckCircle2,
   ChevronRight,
+  ExternalLink,
   Eye,
   EyeOff,
   FlaskConical,
@@ -22,14 +22,19 @@ import {
   Navigation,
   Search,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
   UserCheck,
   X,
 } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
-import { detectLocationByGps } from '../utils/locationService';
+import { normalizeStateToUf } from '../utils/locationService';
 import {
+  buildGoogleMapsRouteUrl,
+  calculateDistanceKm,
+  formatDistanceKm,
+  GeoCoords,
   getCitiesForRegionGroup,
   NETWORK_OPERATORS_DATA,
   NetworkUnit,
@@ -42,12 +47,11 @@ import {
 } from '../data/redeReferenciadaData';
 
 interface RedeEspecialidadesSectionProps {
-  /** Cidade/UF detectadas no app (usado apenas como sugestão opcional) */
   initialCity?: string;
   initialState?: string;
 }
 
-type QuizStep = 1 | 2 | 3 | 4;
+type QuizStep = 1 | 2 | 3 | 4 | 5;
 type SpecialtyFilterValue = 'ALL' | 'EMERGENCIAS' | SpecialtyKey;
 
 interface LocationOption {
@@ -55,15 +59,15 @@ interface LocationOption {
   label: string;
   subtitle: string;
   regionGroup: RegionGroupKey | 'all';
-  city: string; // 'all' ou nome exato da cidade
+  city: string;
   keywords: string;
 }
 
 const SCROLL_RETURN_KEY = 'csb_scroll_to_rede_after_oauth';
 
 /**
- * Mapa auxiliar apenas para associar bairros comuns digitados pelo usuário
- * às cidades já presentes no documento oficial (sem inventar unidades).
+ * Mapa auxiliar para associar bairros comuns digitados pelo usuário
+ * às cidades presentes no documento oficial (sem inventar unidades).
  */
 const KNOWN_NEIGHBORHOOD_TO_CITY: Record<
   string,
@@ -96,6 +100,11 @@ const KNOWN_NEIGHBORHOOD_TO_CITY: Record<
   'campo grande': { regionGroup: 'rio_de_janeiro', city: 'Rio de Janeiro', display: 'Rio de Janeiro - RJ' },
   'ilha do governador': { regionGroup: 'rio_de_janeiro', city: 'Rio de Janeiro', display: 'Rio de Janeiro - RJ' },
   'santa cruz': { regionGroup: 'rio_de_janeiro', city: 'Rio de Janeiro', display: 'Rio de Janeiro - RJ' },
+  'c dos goytacazes': {
+    regionGroup: 'demais_rj',
+    city: 'Campos dos Goytacazes',
+    display: 'Campos dos Goytacazes - RJ',
+  },
 };
 
 function translateAuthError(message: string): string {
@@ -208,6 +217,95 @@ function matchLocationToOperator(
   };
 }
 
+/**
+ * Captura geolocalização de alta precisão (enableHighAccuracy: true) retornando
+ * coordenadas exatas (para Haversine) + cidade/UF via geocodificação reversa.
+ */
+async function capturePreciseGpsWithCoords(): Promise<{
+  coords: GeoCoords;
+  city: string;
+  state: string;
+}> {
+  if (!navigator.geolocation) {
+    throw new Error('Geolocalização não é suportada pelo seu navegador.');
+  }
+
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const coords: GeoCoords = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=10&addressdetails=1`,
+            {
+              headers: {
+                'Accept-Language': 'pt-BR,pt;q=0.9',
+              },
+            }
+          );
+
+          if (res.ok) {
+            const data = await res.json();
+            const address = data.address || {};
+            const city =
+              address.city ||
+              address.town ||
+              address.municipality ||
+              address.village ||
+              address.county ||
+              '';
+            const state = address.state ? normalizeStateToUf(address.state) : '';
+            resolve({ coords, city, state });
+            return;
+          }
+        } catch {
+          // Mesmo se o reverse geocoding falhar, devolvemos as coordenadas exatas
+        }
+
+        resolve({ coords, city: '', state: '' });
+      },
+      (err) => {
+        let msg = 'Permissão de localização negada ou indisponível.';
+        if (err.code === err.PERMISSION_DENIED) {
+          msg = 'Permissão de GPS negada no navegador. Digite ou escolha sua cidade abaixo.';
+        } else if (err.code === err.TIMEOUT) {
+          msg = 'Tempo limite esgotado ao buscar sinal de GPS. Digite ou escolha sua cidade abaixo.';
+        }
+        reject(new Error(msg));
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 30000,
+      }
+    );
+  });
+}
+
+function unitMatchesQuery(unit: NetworkUnit, rawQuery: string): boolean {
+  const q = normalizeText(rawQuery);
+  if (!q) return true;
+
+  if (normalizeText(unit.name).includes(q)) return true;
+  if ((unit.aliases || []).some((a) => normalizeText(a).includes(q))) return true;
+  if (unit.cities.some((c) => normalizeText(c).includes(q))) return true;
+  if (normalizeText(unit.state) === q) return true;
+  if (
+    unit.specialties.some((s) =>
+      normalizeText(SPECIALTY_CATALOG[s].fullLabel).includes(q)
+    )
+  ) {
+    return true;
+  }
+  if ((unit.explicitServices || []).some((s) => normalizeText(s).includes(q))) return true;
+
+  return false;
+}
+
 export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps> = () => {
   // ---------------- AUTH STATE ----------------
   const [user, setUser] = useState<User | null>(null);
@@ -221,7 +319,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
   const [authError, setAuthError] = useState<string | null>(null);
   const [authInfo, setAuthInfo] = useState<string | null>(null);
 
-  // ---------------- QUIZ STEP STATE ----------------
+  // ---------------- QUIZ STEP STATE (1..5) ----------------
   const [step, setStep] = useState<QuizStep>(1);
   const [selectedOperatorId, setSelectedOperatorId] = useState<string>(
     NETWORK_OPERATORS_DATA[0].id
@@ -229,18 +327,21 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
   const [selectedPlanId, setSelectedPlanId] = useState<string>(
     NETWORK_OPERATORS_DATA[0].plans[0].id
   );
+  const [planSearchInput, setPlanSearchInput] = useState<string>('');
+  const [selectedPlanVariantNote, setSelectedPlanVariantNote] = useState<string | null>(null);
+
   const [regionGroup, setRegionGroup] = useState<RegionGroupKey | 'all'>('niteroi');
   const [selectedCity, setSelectedCity] = useState<string>('Niterói');
   const [locationLabel, setLocationLabel] = useState<string>('Niterói - RJ');
   const [locationInput, setLocationInput] = useState<string>('');
-  const [neighborhoodFilter, setNeighborhoodFilter] = useState<string>('');
+  const [locationTextFilter, setLocationTextFilter] = useState<string>('');
 
-  // ---------------- STEP 4 VIEW & FILTER STATE ----------------
+  // ---------------- STEP 4 & 5 SPECIALTY / RESULTS STATE ----------------
   const [selectedSpecialty, setSelectedSpecialty] = useState<SpecialtyFilterValue>('ALL');
-  const [showSpecialtyPanel, setShowSpecialtyPanel] = useState<boolean>(false);
   const [unitSearchTerm, setUnitSearchTerm] = useState<string>('');
 
-  // ---------------- GEOLOCATION STATE ----------------
+  // ---------------- PRECISE GEOLOCATION & HAVERSINE STATE ----------------
+  const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
   const [isDetectingLocation, setIsDetectingLocation] = useState(false);
   const [locationNotice, setLocationNotice] = useState<{
     type: 'success' | 'info' | 'warning';
@@ -262,11 +363,39 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     [selectedOperator, selectedPlanId]
   );
 
-  const scrollToSectionTop = () => {
+  const scrollToSectionTop = (focusLogin = false) => {
     setTimeout(() => {
       sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (focusLogin && emailInputRef.current) {
+        setTimeout(() => emailInputRef.current?.focus({ preventScroll: true }), 350);
+      }
     }, 60);
   };
+
+  // Clique direto / hash #rede-especialidades ou evento customizado
+  useEffect(() => {
+    const handleFocusRede = () => {
+      scrollToSectionTop(!user);
+    };
+
+    const handleHash = () => {
+      if (window.location.hash === '#rede-especialidades') {
+        handleFocusRede();
+      }
+    };
+
+    if (window.location.hash === '#rede-especialidades') {
+      handleFocusRede();
+    }
+
+    window.addEventListener('hashchange', handleHash);
+    window.addEventListener('open-rede-especialidades', handleFocusRede);
+    return () => {
+      window.removeEventListener('hashchange', handleHash);
+      window.removeEventListener('open-rede-especialidades', handleFocusRede);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   // Monitor Supabase Auth session
   useEffect(() => {
@@ -300,10 +429,10 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         try {
           if (sessionStorage.getItem(SCROLL_RETURN_KEY) === '1') {
             sessionStorage.removeItem(SCROLL_RETURN_KEY);
-            scrollToSectionTop();
+            scrollToSectionTop(false);
           }
         } catch {
-          // ignore storage errors
+          // ignore
         }
       }
     });
@@ -314,7 +443,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     };
   }, []);
 
-  // Lista completa de localidades disponíveis na operadora selecionada (para digitação livre + sugestões)
+  // Lista completa de localidades disponíveis na operadora (para digitação livre + sugestões)
   const allLocationOptions = useMemo<LocationOption[]>(() => {
     const options: LocationOption[] = [
       {
@@ -323,7 +452,8 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         subtitle: 'Hospitais, emergências e laboratórios em Niterói',
         regionGroup: 'niteroi',
         city: 'Niterói',
-        keywords: 'niteroi rj icarai inga itaipu alameda fonseca santa rosa sao francisco',
+        keywords:
+          'niteroi rj chn hcn icarai inga itaipu alameda fonseca santa rosa sao francisco',
       },
       {
         id: 'group-rj',
@@ -340,7 +470,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         subtitle: 'Hospitais, emergências e laboratórios em São Gonçalo',
         regionGroup: 'sao_goncalo',
         city: 'São Gonçalo',
-        keywords: 'sao goncalo rj alcantara',
+        keywords: 'sao goncalo rj alcantara hcsg samcordis',
       },
       {
         id: 'group-demais-rj',
@@ -364,11 +494,10 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         subtitle: 'Visualizar toda a rede disponível para o seu plano',
         regionGroup: 'all',
         city: 'all',
-        keywords: 'todas regioes tudo brasil completo',
+        keywords: 'todas regioes tudo brasil completo all',
       },
     ];
 
-    // Cidades específicas das Demais Cidades do RJ
     const demaisRjCities = getCitiesForRegionGroup(selectedOperator, 'demais_rj');
     for (const item of demaisRjCities) {
       options.push({
@@ -377,11 +506,12 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         subtitle: 'Estado do Rio de Janeiro',
         regionGroup: 'demais_rj',
         city: item.city,
-        keywords: `${normalizeText(item.city)} rj rio de janeiro`,
+        keywords: `${normalizeText(item.city)} rj rio de janeiro ${
+          item.city === 'Campos dos Goytacazes' ? 'c dos goytacazes' : ''
+        }`,
       });
     }
 
-    // Cidades específicas de Outros Estados
     const otherStateCities = getCitiesForRegionGroup(selectedOperator, 'outros_estados');
     for (const item of otherStateCities) {
       options.push({
@@ -397,25 +527,42 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     return options;
   }, [selectedOperator]);
 
-  // Filtra sugestões enquanto o usuário digita na Etapa 3
+  // Sugestões de plano filtradas (reconhecendo P220Q, P220 EMP Q etc.)
+  const matchedPlans = useMemo(() => {
+    const q = normalizeText(planSearchInput);
+    if (!q) return selectedOperator.plans;
+
+    const cleanQ = q.replace(/\s+/g, '');
+    return selectedOperator.plans.filter((plan) => {
+      const labelMatch = normalizeText(plan.label).includes(q);
+      const codeMatch = normalizeText(plan.code).includes(cleanQ);
+      const aliasMatch = (plan.aliases || []).some((a) => {
+        const na = normalizeText(a);
+        return na.includes(q) || na.replace(/\s+/g, '').includes(cleanQ);
+      });
+      return labelMatch || codeMatch || aliasMatch;
+    });
+  }, [planSearchInput, selectedOperator]);
+
+  const typedQVariation = useMemo(() => {
+    const clean = normalizeText(planSearchInput).replace(/\s+/g, '');
+    return clean.includes('q') && /p[2345]20/.test(clean);
+  }, [planSearchInput]);
+
+  // Sugestões de localidade na Etapa 3
   const filteredLocationSuggestions = useMemo(() => {
     const q = normalizeText(locationInput);
-    if (!q) {
-      // Sem texto digitado: exibe apenas os 6 atalhos principais limpos
-      return allLocationOptions.slice(0, 6);
-    }
+    if (!q) return allLocationOptions.slice(0, 6);
 
-    // Busca correspondências exatas ou parciais em cidade, UF ou keywords/bairros
     const matches = allLocationOptions.filter(
       (opt) => normalizeText(opt.label).includes(q) || opt.keywords.includes(q)
     );
 
-    // Também verifica se o termo digitado aparece no nome de alguma unidade do plano (ex.: "Icaraí", "Taquara", "Pasteur")
     if (matches.length === 0) {
       const unitMatchedCities = new Set<string>();
       for (const u of selectedOperator.units) {
         if (!u.plans.includes(selectedPlanId)) continue;
-        if (normalizeText(u.name).includes(q)) {
+        if (unitMatchesQuery(u, q)) {
           u.cities.forEach((c) => unitMatchedCities.add(normalizeText(c)));
         }
       }
@@ -501,7 +648,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         } else if (data?.user) {
           setUser(data.user);
           setStep(1);
-          scrollToSectionTop();
+          scrollToSectionTop(false);
         }
       } else {
         const { data, error } = await supabase.auth.signUp({
@@ -513,7 +660,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         } else if (data?.session?.user) {
           setUser(data.session.user);
           setStep(1);
-          scrollToSectionTop();
+          scrollToSectionTop(false);
         } else {
           setAuthInfo(
             'Cadastro criado! Confirme o link enviado ao seu e-mail e faça login para continuar.'
@@ -535,10 +682,12 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     setStep(1);
     setLocationNotice(null);
     setLocationInput('');
-    setNeighborhoodFilter('');
+    setLocationTextFilter('');
     setUnitSearchTerm('');
+    setPlanSearchInput('');
+    setSelectedPlanVariantNote(null);
     setSelectedSpecialty('ALL');
-    setShowSpecialtyPanel(false);
+    setUserCoords(null);
   };
 
   // ---------------- QUIZ NAVIGATION HANDLERS ----------------
@@ -549,38 +698,48 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     if (!op.plans.some((p) => p.id === selectedPlanId)) {
       setSelectedPlanId(op.plans[0]?.id || '');
     }
+    setPlanSearchInput('');
     setStep(2);
-    scrollToSectionTop();
+    scrollToSectionTop(false);
   };
 
-  const handleChoosePlan = (planId: string) => {
-    setSelectedPlanId(planId);
+  const handleChoosePlan = (planId: string, customQVariant?: boolean) => {
+    const planObj =
+      selectedOperator.plans.find((p) => p.id === planId) || selectedOperator.plans[0];
+    setSelectedPlanId(planObj.id);
+    if (customQVariant || typedQVariation) {
+      setSelectedPlanVariantNote(
+        planObj.roomVariationNote ||
+          'A letra "Q" indica acomodação em Quarto Privativo (Apartamento), mantendo a mesma rede credenciada desta linha.'
+      );
+    } else {
+      setSelectedPlanVariantNote(null);
+    }
     setLocationNotice(null);
     setStep(3);
-    scrollToSectionTop();
+    scrollToSectionTop(false);
   };
 
-  const advanceToResults = (
+  const advanceToSpecialtyStep = (
     nextRegionGroup: RegionGroupKey | 'all',
     nextCity: string,
     nextLabel: string,
-    nextNeighborhoodFilter = ''
+    nextTextFilter = ''
   ) => {
     setRegionGroup(nextRegionGroup);
     setSelectedCity(nextCity);
     setLocationLabel(nextLabel);
-    setNeighborhoodFilter(nextNeighborhoodFilter);
+    setLocationTextFilter(nextTextFilter);
     setSelectedSpecialty('ALL');
-    setShowSpecialtyPanel(false);
     setUnitSearchTerm('');
     setStep(4);
-    scrollToSectionTop();
+    scrollToSectionTop(false);
   };
 
   const handleChooseLocationOption = (opt: LocationOption) => {
     setLocationInput(opt.label);
     setLocationNotice(null);
-    advanceToResults(opt.regionGroup, opt.city, opt.label, '');
+    advanceToSpecialtyStep(opt.regionGroup, opt.city, opt.label, '');
   };
 
   const handleFreeTextLocationSubmit = (e: React.FormEvent) => {
@@ -590,7 +749,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
 
     const q = normalizeText(raw);
 
-    // 1. Verifica se é exatamente uma cidade/opção da lista
+    // 1. Verifica se corresponde exatamente a uma cidade/opção da lista
     const exactOption = allLocationOptions.find(
       (opt) =>
         normalizeText(opt.label) === q ||
@@ -601,58 +760,113 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
       return;
     }
 
-    // 2. Verifica se é um bairro conhecido mapeado para uma cidade da base
+    // 2. Verifica se é um alias direto de hospital (ex.: "CHN")
+    const aliasMatchedUnit = selectedOperator.units.find(
+      (u) =>
+        u.plans.includes(selectedPlanId) &&
+        (u.aliases || []).some((a) => normalizeText(a) === q)
+    );
+    if (aliasMatchedUnit) {
+      const targetGroup = aliasMatchedUnit.regionGroups[0] || 'all';
+      const targetCity = aliasMatchedUnit.cities[0] || 'all';
+      setRegionGroup(targetGroup);
+      setSelectedCity(targetCity);
+      setLocationLabel(`${targetCity} - ${aliasMatchedUnit.state}`);
+      setLocationTextFilter('');
+      setSelectedSpecialty('ALL');
+      setUnitSearchTerm(raw);
+      setStep(5);
+      scrollToSectionTop(false);
+      return;
+    }
+
+    // 3. Verifica bairro conhecido mapeado para uma cidade da base
     const matchedNeighborhoodKey = Object.keys(KNOWN_NEIGHBORHOOD_TO_CITY).find(
       (key) => q === key || q.includes(key)
     );
     if (matchedNeighborhoodKey) {
       const target = KNOWN_NEIGHBORHOOD_TO_CITY[matchedNeighborhoodKey];
-      advanceToResults(target.regionGroup, target.city, `${raw} (${target.display})`, '');
+      advanceToSpecialtyStep(target.regionGroup, target.city, `${raw} (${target.display})`, '');
       return;
     }
 
-    // 3. Se houver correspondência nas sugestões filtradas, usa a primeira correspondência
+    // 4. Primeira sugestão filtrada
     if (filteredLocationSuggestions.length > 0) {
-      const first = filteredLocationSuggestions[0];
-      handleChooseLocationOption(first);
+      handleChooseLocationOption(filteredLocationSuggestions[0]);
       return;
     }
 
-    // 4. Caso contrário, busca em toda a base do plano usando o termo digitado
-    advanceToResults('all', 'all', `Busca por "${raw}"`, raw);
+    // 5. Busca ampla em toda a base do plano pelo termo digitado
+    advanceToSpecialtyStep('all', 'all', `Busca por "${raw}"`, raw);
   };
 
-  const handleDetectLocationGps = async () => {
+  const handleDetectLocationGps = async (stayOnResults = false) => {
     if (isDetectingLocation) return;
     setIsDetectingLocation(true);
     setLocationNotice({
       type: 'info',
-      text: 'Identificando sua localização pelo navegador...',
+      text: 'Obtendo localização precisa (GPS) para localizar as unidades mais próximas...',
     });
 
     try {
-      const detected = await detectLocationByGps();
-      const matched = matchLocationToOperator(selectedOperator, detected.city, detected.state);
+      const { coords, city, state } = await capturePreciseGpsWithCoords();
+      setUserCoords(coords);
 
-      if (matched.matchedExact) {
-        setLocationInput(matched.label);
+      if (stayOnResults) {
         setLocationNotice({
           type: 'success',
-          text: `Localização identificada: ${matched.label}.`,
+          text: 'GPS ativado! Distâncias calculadas e unidade mais próxima destacada abaixo.',
         });
-        advanceToResults(matched.regionGroup, matched.city, matched.label, '');
+        setIsDetectingLocation(false);
+        return;
+      }
+
+      if (city || state) {
+        const matched = matchLocationToOperator(selectedOperator, city, state);
+        if (matched.matchedExact) {
+          setLocationInput(matched.label);
+          setLocationNotice({
+            type: 'success',
+            text: `Localização precisa identificada: ${matched.label}.`,
+          });
+          advanceToSpecialtyStep(matched.regionGroup, matched.city, matched.label, '');
+        } else {
+          setLocationInput(`${city || state}${city && state ? ` - ${state}` : ''}`);
+          setLocationNotice({
+            type: 'info',
+            text: `Detectamos ${city || state}. Exibindo opções compatíveis (${matched.label}).`,
+          });
+          advanceToSpecialtyStep(
+            matched.regionGroup,
+            matched.city,
+            `${city || state} (${matched.label})`,
+            ''
+          );
+        }
       } else {
-        setLocationInput(`${detected.city} - ${detected.state}`);
-        setLocationNotice({
-          type: 'info',
-          text: `Detectamos ${detected.city} - ${detected.state}. Exibindo opções compatíveis (${matched.label}) — ou digite outra cidade se preferir.`,
-        });
-        advanceToResults(
-          matched.regionGroup,
-          matched.city,
-          `${detected.city} - ${detected.state} (${matched.label})`,
-          ''
-        );
+        // Fallback por proximidade geográfica caso reverse geocoding não retorne cidade
+        let nearestUnit: NetworkUnit | null = null;
+        let minDist = Infinity;
+        for (const u of selectedOperator.units) {
+          if (!u.coords || u.isUnmarkedInPdf || !u.plans.includes(selectedPlanId)) continue;
+          const d = calculateDistanceKm(coords, u.coords);
+          if (d < minDist) {
+            minDist = d;
+            nearestUnit = u;
+          }
+        }
+        if (nearestUnit && minDist < 80) {
+          const grp = nearestUnit.regionGroups[0] || 'niteroi';
+          const c = nearestUnit.cities[0] || 'Niterói';
+          const lbl = `${c} - ${nearestUnit.state}`;
+          setLocationInput(lbl);
+          advanceToSpecialtyStep(grp, c, lbl, '');
+        } else {
+          setLocationNotice({
+            type: 'info',
+            text: 'Coordenadas capturadas para cálculo de distância! Escolha abaixo sua cidade ou região.',
+          });
+        }
       }
     } catch (err: any) {
       setLocationNotice({
@@ -666,17 +880,24 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     }
   };
 
+  const handleChooseSpecialty = (spec: SpecialtyFilterValue) => {
+    setSelectedSpecialty(spec);
+    setStep(5);
+    scrollToSectionTop(false);
+  };
+
   const handleBackStep = () => {
     setLocationNotice(null);
     if (step === 2) setStep(1);
     else if (step === 3) setStep(2);
     else if (step === 4) setStep(3);
-    scrollToSectionTop();
+    else if (step === 5) setStep(4);
+    scrollToSectionTop(false);
   };
 
-  // ---------------- STEP 4 DATA FILTERING ----------------
+  // ---------------- DATA FILTERING & DISTANCE CALCULATION ----------------
   const unitsInRegionAndPlan = useMemo(() => {
-    const nbQuery = normalizeText(neighborhoodFilter);
+    const txtQuery = normalizeText(locationTextFilter);
 
     return selectedOperator.units.filter((unit) => {
       if (unit.isUnmarkedInPdf) return false;
@@ -693,28 +914,48 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         if (!matchCity) return false;
       }
 
-      if (nbQuery) {
-        const inName = normalizeText(unit.name).includes(nbQuery);
-        const inCity = unit.cities.some((c) => normalizeText(c).includes(nbQuery));
-        const inState = normalizeText(unit.state) === nbQuery;
-        if (!inName && !inCity && !inState) return false;
+      if (txtQuery && !unitMatchesQuery(unit, txtQuery)) {
+        return false;
       }
 
       return true;
     });
-  }, [selectedOperator, selectedPlanId, regionGroup, selectedCity, neighborhoodFilter]);
+  }, [selectedOperator, selectedPlanId, regionGroup, selectedCity, locationTextFilter]);
 
+  // Unidades sem "X" nas colunas exibidas no PDF (PA Méier, Pró-Cardíaco, Samaritano Barra, Alta Botafogo, Alta Leblon)
   const unmarkedUnitsInRegion = useMemo(() => {
     if (regionGroup !== 'rio_de_janeiro' && regionGroup !== 'all') return [];
     if (selectedCity !== 'all' && normalizeText(selectedCity) !== 'rio de janeiro') return [];
-    if (selectedSpecialty === 'LABORATORIO') return [];
 
     return selectedOperator.units.filter((unit) => {
       if (!unit.isUnmarkedInPdf) return false;
-      if (unitSearchTerm.trim()) {
-        const q = normalizeText(unitSearchTerm);
-        if (!normalizeText(unit.name).includes(q)) return false;
+
+      if (selectedSpecialty === 'LABORATORIO' && unit.category !== 'laboratorio') {
+        return false;
       }
+      if (
+        selectedSpecialty !== 'ALL' &&
+        selectedSpecialty !== 'LABORATORIO' &&
+        unit.category === 'laboratorio'
+      ) {
+        return false;
+      }
+      if (selectedSpecialty === 'EMERGENCIAS' && !unit.hasEmergency) {
+        return false;
+      }
+      if (
+        selectedSpecialty !== 'ALL' &&
+        selectedSpecialty !== 'EMERGENCIAS' &&
+        selectedSpecialty !== 'LABORATORIO' &&
+        !unit.specialties.includes(selectedSpecialty)
+      ) {
+        return false;
+      }
+
+      if (unitSearchTerm.trim() && !unitMatchesQuery(unit, unitSearchTerm)) {
+        return false;
+      }
+
       return true;
     });
   }, [selectedOperator, regionGroup, selectedCity, selectedSpecialty, unitSearchTerm]);
@@ -731,9 +972,20 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     return counts;
   }, [unitsInRegionAndPlan]);
 
-  const filteredUnits = useMemo(() => {
-    const query = normalizeText(unitSearchTerm);
+  // Calcula distâncias via Haversine quando GPS está ativo
+  const distanceByUnitId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!userCoords) return map;
 
+    for (const unit of unitsInRegionAndPlan) {
+      if (unit.coords) {
+        map.set(unit.id, calculateDistanceKm(userCoords, unit.coords));
+      }
+    }
+    return map;
+  }, [userCoords, unitsInRegionAndPlan]);
+
+  const filteredUnits = useMemo(() => {
     const list = unitsInRegionAndPlan.filter((unit) => {
       if (selectedSpecialty === 'EMERGENCIAS') {
         if (!unit.hasEmergency) return false;
@@ -741,18 +993,8 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         if (!unit.specialties.includes(selectedSpecialty)) return false;
       }
 
-      if (query) {
-        const nameMatch = normalizeText(unit.name).includes(query);
-        const cityMatch = unit.cities.some((c) => normalizeText(c).includes(query));
-        const specMatch = unit.specialties.some((s) =>
-          normalizeText(SPECIALTY_CATALOG[s].fullLabel).includes(query)
-        );
-        const explicitMatch = (unit.explicitServices || []).some((s) =>
-          normalizeText(s).includes(query)
-        );
-        if (!nameMatch && !cityMatch && !specMatch && !explicitMatch) {
-          return false;
-        }
+      if (unitSearchTerm.trim() && !unitMatchesQuery(unit, unitSearchTerm)) {
+        return false;
       }
 
       return true;
@@ -760,6 +1002,17 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
 
     return list.sort((a, b) => {
       if (a.category !== 'laboratorio' && b.category === 'laboratorio') return -1;
+      if (a.category === 'laboratorio' && b.category !== 'laboratorio') return 1;
+
+      // Se GPS ativo, prioriza proximidade em km entre unidades com coordenadas conhecidas
+      const distA = distanceByUnitId.get(a.id);
+      const distB = distanceByUnitId.get(b.id);
+      if (distA !== undefined && distB !== undefined && Math.abs(distA - distB) > 0.05) {
+        return distA - distB;
+      }
+      if (distA !== undefined && distB === undefined) return -1;
+      if (distA === undefined && distB !== undefined) return 1;
+
       if (a.category === 'laboratorio' && b.category === 'laboratorio') {
         return a.name.localeCompare(b.name, 'pt-BR');
       }
@@ -769,7 +1022,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
       }
       return a.name.localeCompare(b.name, 'pt-BR');
     });
-  }, [unitsInRegionAndPlan, selectedSpecialty, unitSearchTerm]);
+  }, [unitsInRegionAndPlan, selectedSpecialty, unitSearchTerm, distanceByUnitId]);
 
   const hospitalAndClinicUnits = useMemo(
     () => filteredUnits.filter((u) => u.category !== 'laboratorio'),
@@ -785,6 +1038,26 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     () => hospitalAndClinicUnits.filter((u) => u.hasEmergency).length,
     [hospitalAndClinicUnits]
   );
+
+  // Identifica a unidade mais próxima entre os resultados (priorizando hospitais/clínicas ou labs se só houver labs)
+  const closestUnitInfo = useMemo(() => {
+    if (!userCoords) return null;
+    const pool = hospitalAndClinicUnits.length > 0 ? hospitalAndClinicUnits : labUnits;
+    let best: { unit: NetworkUnit; distanceKm: number } | null = null;
+    for (const u of pool) {
+      const d = distanceByUnitId.get(u.id);
+      if (d !== undefined && (!best || d < best.distanceKm)) {
+        best = { unit: u, distanceKm: d };
+      }
+    }
+    return best;
+  }, [userCoords, hospitalAndClinicUnits, labUnits, distanceByUnitId]);
+
+  const activeSpecialtyLabel = useMemo(() => {
+    if (selectedSpecialty === 'ALL') return 'Ver tudo (ALL)';
+    if (selectedSpecialty === 'EMERGENCIAS') return 'Somente Pronto-Socorro / Emergência';
+    return SPECIALTY_CATALOG[selectedSpecialty].filterLabel;
+  }, [selectedSpecialty]);
 
   const getLaypersonServices = (
     unit: NetworkUnit
@@ -803,22 +1076,22 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     }));
   };
 
-  const progressPercent = step * 25;
+  const progressPercent = step * 20;
 
   return (
     <section
       id="rede-especialidades"
       ref={sectionRef}
-      className="py-10 sm:py-14 bg-slate-50/70 rounded-3xl border border-slate-200/80 w-full max-w-full overflow-hidden"
+      className="py-10 sm:py-14 bg-slate-50/70 rounded-3xl border border-slate-200/80 w-full max-w-full overflow-hidden scroll-mt-20"
     >
       <div
         className={`mx-auto px-4 sm:px-6 transition-all duration-300 ${
-          user && step === 4 ? 'max-w-5xl' : 'max-w-2xl'
+          user && step === 5 ? 'max-w-5xl' : 'max-w-2xl'
         }`}
       >
         {/* CARD PRINCIPAL DO ASSISTENTE / QUIZ */}
         <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
-          {/* TOPO CLEAN: CARREGANDO */}
+          {/* CARREGANDO SESSÃO */}
           {authLoading && (
             <div className="p-12 flex flex-col items-center justify-center gap-3 text-slate-500">
               <Loader2 className="w-6 h-6 animate-spin text-teal-600" />
@@ -827,7 +1100,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
           )}
 
           {/* ================================================================
-              ETAPA 0 — LOGIN PRIMEIRO (CLEAN, FOCADO E DIRETO AO PONTO)
+              ETAPA 0 — LOGIN PRIMEIRO (CLEAN E DIRETO AO PONTO)
           ================================================================ */}
           {!authLoading && !user && (
             <div className="p-6 sm:p-10 space-y-6">
@@ -841,12 +1114,11 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   Entre em segundos para consultar hospitais, prontos-socorros, especialidades e
-                  exames da sua região em linguagem simples.
+                  exames da sua região — tudo explicado em linguagem simples.
                 </p>
               </div>
 
               <div className="max-w-md mx-auto space-y-4">
-                {/* Botão Entrar com Google */}
                 <button
                   type="button"
                   onClick={handleGoogleLogin}
@@ -886,7 +1158,6 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                   <div className="border-t border-slate-200 w-full" />
                 </div>
 
-                {/* Abas Entrar / Criar conta */}
                 <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl text-xs font-semibold">
                   <button
                     type="button"
@@ -1015,18 +1286,19 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                 </form>
 
                 <p className="text-[11px] text-center text-slate-400 pt-1">
-                  Dados oficiais de rede credenciada · Gratuito e sem compromisso.
+                  Consulta gratuita com base nos documentos oficiais das operadoras.
                 </p>
               </div>
             </div>
           )}
 
           {/* ================================================================
-              FLUXO AUTENTICADO — QUIZ PASSO A PASSO (1 ETAPA POR VEZ)
+              FLUXO AUTENTICADO — QUIZ PASSO A PASSO CLEAN (1 ETAPA POR VEZ)
+              1. Operadora -> 2. Plano -> 3. Localização -> 4. Especialidade/ALL -> 5. Resultados
           ================================================================ */}
           {!authLoading && user && (
             <>
-              {/* Barra Superior de Progresso + Usuário */}
+              {/* Barra Superior de Progresso + Voltar + Usuário */}
               <div className="px-5 sm:px-8 pt-5 pb-4 border-b border-slate-100 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -1041,7 +1313,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                       </button>
                     )}
                     <span className="text-xs font-bold uppercase tracking-wider text-teal-700">
-                      Etapa {step} de 4
+                      {step === 5 ? 'Resultados' : `Etapa ${step} de 4`}
                     </span>
                   </div>
 
@@ -1076,7 +1348,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
               {/* CONTEÚDO DA ETAPA ATIVA */}
               <div className="p-6 sm:p-9">
                 {/* ----------------------------------------------------------
-                    ETAPA 1 — ESCOLHA DA OPERADORA
+                    ETAPA 1 — OPERADORA
                 ---------------------------------------------------------- */}
                 {step === 1 && (
                   <div className="space-y-6">
@@ -1085,8 +1357,8 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         Qual é a operadora do seu plano?
                       </h2>
                       <p className="text-sm text-slate-600 leading-relaxed">
-                        Selecione a operadora para avançar. Nossa consulta é modular e pronta para
-                        receber novas operadoras.
+                        Escolha a operadora para avançar. Nossa estrutura multioperadora já está
+                        pronta para receber novas operadoras.
                       </p>
                     </div>
 
@@ -1130,15 +1402,15 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                     <div className="flex items-center gap-2 text-xs text-slate-500 pt-1">
                       <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0" />
                       <span>
-                        Todas as informações são fiéis ao documento oficial da operadora, sem
-                        siglas técnicas soltas.
+                        Todas as siglas médicas são traduzidas para linguagem simples para facilitar
+                        sua consulta.
                       </span>
                     </div>
                   </div>
                 )}
 
                 {/* ----------------------------------------------------------
-                    ETAPA 2 — ESCOLHA DO PLANO DA OPERADORA
+                    ETAPA 2 — PLANO (COM RECONHECIMENTO P220Q / QUARTO)
                 ---------------------------------------------------------- */}
                 {step === 2 && (
                   <div className="space-y-6">
@@ -1151,19 +1423,54 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         Qual é o seu plano?
                       </h2>
                       <p className="text-sm text-slate-600 leading-relaxed">
-                        Toque no seu plano para ver exatamente os hospitais, emergências e exames
-                        cobertos.
+                        Selecione abaixo ou digite o nome do seu plano (ex.:{' '}
+                        <strong>P220Q</strong>, <strong>P220 EMP</strong>, <strong>P320</strong>).
                       </p>
                     </div>
 
+                    {/* Campo opcional para digitar variação como P220Q */}
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                      <input
+                        type="text"
+                        value={planSearchInput}
+                        onChange={(e) => setPlanSearchInput(e.target.value)}
+                        placeholder="Digite seu plano se preferir (ex.: P220Q, P220 EMP Q, P420...)"
+                        className="w-full pl-10 pr-9 py-3 text-sm bg-white border border-slate-300 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      />
+                      {planSearchInput && (
+                        <button
+                          type="button"
+                          onClick={() => setPlanSearchInput('')}
+                          className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600"
+                          aria-label="Limpar busca de plano"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Explicação automática clara para variações com "Q" (ex.: P220Q) */}
+                    {typedQVariation && (
+                      <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-teal-950 text-xs leading-relaxed">
+                        <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Sobre a letra &ldquo;Q&rdquo; (ex.: P220Q / P220 EMP Q):</strong>{' '}
+                          indica acomodação em <strong>Quarto Privativo (Apartamento)</strong> nas
+                          internações, diferente de Enfermaria (quarto compartilhado). A rede de
+                          hospitais e exames é a mesma da linha correspondente destacada abaixo.
+                        </span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {selectedOperator.plans.map((plan) => {
+                      {matchedPlans.map((plan) => {
                         const isSelected = plan.id === selectedPlanId;
                         return (
                           <button
                             key={plan.id}
                             type="button"
-                            onClick={() => handleChoosePlan(plan.id)}
+                            onClick={() => handleChoosePlan(plan.id, typedQVariation)}
                             className={`w-full text-left p-4 sm:p-5 rounded-2xl border transition-all flex items-start justify-between gap-3 group ${
                               isSelected
                                 ? 'bg-teal-50/50 border-teal-500 ring-1 ring-teal-500/30'
@@ -1183,11 +1490,23 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         );
                       })}
                     </div>
+
+                    {!typedQVariation && (
+                      <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-600 text-xs leading-relaxed">
+                        <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Tem plano com a letra &ldquo;Q&rdquo; (como P220Q)?</strong> A
+                          letra <strong>Q</strong> significa <strong>Quarto Privativo (Apartamento)</strong>{' '}
+                          em vez de Enfermaria — basta escolher a linha correspondente acima (ex.:{' '}
+                          <strong>P220 / P220 EMP</strong>).
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {/* ----------------------------------------------------------
-                    ETAPA 3 — LOCALIZAÇÃO (DETECTAR + DIGITAR LIVREMENTE)
+                    ETAPA 3 — LOCALIZAÇÃO (GPS PRECISO + DIGITAR LIVREMENTE)
                 ---------------------------------------------------------- */}
                 {step === 3 && (
                   <div className="space-y-6">
@@ -1204,27 +1523,28 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         Onde você precisa de atendimento?
                       </h2>
                       <p className="text-sm text-slate-600 leading-relaxed">
-                        Use sua localização automática ou digite livremente sua cidade, bairro ou
-                        região.
+                        Ative sua localização para mostrarmos a <strong>unidade mais próxima</strong>{' '}
+                        em km, ou digite livremente sua cidade, bairro ou hospital (ex.:{' '}
+                        <strong>Niterói</strong>, <strong>CHN</strong>, <strong>Icaraí</strong>).
                       </p>
                     </div>
 
-                    {/* Ação 1: Botão de Detecção Automática (GPS) */}
+                    {/* Ação 1: GPS de Alta Precisão */}
                     <button
                       type="button"
-                      onClick={handleDetectLocationGps}
+                      onClick={() => handleDetectLocationGps(false)}
                       disabled={isDetectingLocation}
                       className="w-full py-3.5 px-4 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold shadow-xs transition-colors flex items-center justify-center gap-2.5 min-h-[50px] disabled:opacity-60"
                     >
                       {isDetectingLocation ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Detectando sua localização...</span>
+                          <span>Obtendo sua localização precisa...</span>
                         </>
                       ) : (
                         <>
                           <Navigation className="w-4 h-4" />
-                          <span>Detectar minha localização automaticamente</span>
+                          <span>Usar minha localização atual (GPS preciso)</span>
                         </>
                       )}
                     </button>
@@ -1244,7 +1564,6 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                       </div>
                     )}
 
-                    {/* Divisor */}
                     <div className="relative flex items-center justify-center">
                       <div className="border-t border-slate-200 w-full" />
                       <span className="bg-white px-3 text-[11px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
@@ -1253,7 +1572,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                       <div className="border-t border-slate-200 w-full" />
                     </div>
 
-                    {/* Ação 2: Campo de texto livre com filtro/sugestões */}
+                    {/* Ação 2: Digitar livremente */}
                     <form onSubmit={handleFreeTextLocationSubmit} className="space-y-3">
                       <div className="relative">
                         <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -1261,7 +1580,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                           type="text"
                           value={locationInput}
                           onChange={(e) => setLocationInput(e.target.value)}
-                          placeholder="Ex.: Niterói, Icaraí, Rio de Janeiro, São Gonçalo, Petrópolis..."
+                          placeholder="Ex.: Niterói, CHN, Icaraí, Rio de Janeiro, São Gonçalo, Petrópolis..."
                           className="w-full pl-10 pr-10 py-3 text-sm bg-white border border-slate-300 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 min-h-[48px]"
                         />
                         {locationInput && (
@@ -1281,13 +1600,13 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                           type="submit"
                           className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 min-h-[46px]"
                         >
-                          <span>Buscar rede em &ldquo;{locationInput.trim()}&rdquo;</span>
+                          <span>Continuar com &ldquo;{locationInput.trim()}&rdquo;</span>
                           <ArrowRight className="w-4 h-4" />
                         </button>
                       )}
                     </form>
 
-                    {/* Sugestões rápidas filtradas dinamicamente */}
+                    {/* Sugestões rápidas */}
                     <div className="space-y-2.5">
                       <div className="text-xs font-semibold text-slate-500">
                         {locationInput.trim()
@@ -1318,9 +1637,8 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         </div>
                       ) : (
                         <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3.5 leading-relaxed">
-                          Nenhuma cidade exata com esse nome na lista rápida. Clique em{' '}
-                          <strong>Buscar rede</strong> acima para pesquisar em toda a base do seu
-                          plano.
+                          Clique em <strong>Continuar</strong> acima para pesquisar diretamente em
+                          toda a base do plano {selectedPlanObj.code}.
                         </p>
                       )}
                     </div>
@@ -1328,11 +1646,113 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                 )}
 
                 {/* ----------------------------------------------------------
-                    ETAPA 4 — RESULTADOS ("VER TUDO" OU ESPECIALIDADE)
+                    ETAPA 4 — ESPECIALIDADE OU VER TUDO (ALL)
                 ---------------------------------------------------------- */}
                 {step === 4 && (
                   <div className="space-y-6">
-                    {/* Cabeçalho resumido da escolha + atalhos para trocar */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                        <span className="bg-teal-50 border border-teal-200 text-teal-800 px-2.5 py-1 rounded-full">
+                          {selectedOperator.name}
+                        </span>
+                        <span className="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full">
+                          {selectedPlanObj.label}
+                        </span>
+                        <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full">
+                          <MapPin className="w-3 h-3 text-teal-600" />
+                          <span>{locationLabel}</span>
+                        </span>
+                      </div>
+                      <h2 className="text-xl sm:text-2xl font-bold font-display text-slate-900">
+                        O que você deseja consultar?
+                      </h2>
+                      <p className="text-sm text-slate-600 leading-relaxed">
+                        Você pode <strong>ver tudo (ALL)</strong> o que atende ao seu plano nessa
+                        região ou filtrar por uma especialidade específica.
+                      </p>
+                    </div>
+
+                    {/* Opção Principal em destaque: VER TUDO (ALL) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handleChooseSpecialty('ALL')}
+                        className="text-left p-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white transition-all flex items-center justify-between gap-3 group shadow-xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <Layers className="w-4 h-4 text-teal-300 shrink-0" />
+                            <span className="text-base font-bold">Ver tudo (ALL)</span>
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            Todos os hospitais, emergências, especialidades e exames ({specialtyCounts.ALL || 0}{' '}
+                            unidades)
+                          </p>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-teal-300 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleChooseSpecialty('EMERGENCIAS')}
+                        className="text-left p-5 rounded-2xl bg-rose-50 hover:bg-rose-100/80 border border-rose-200 text-rose-950 transition-all flex items-center justify-between gap-3 group"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <Ambulance className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span className="text-base font-bold">Pronto-Socorro / Emergência</span>
+                          </div>
+                          <p className="text-xs text-rose-800 leading-relaxed">
+                            Somente unidades com atendimento de emergência ({specialtyCounts.EMERGENCIAS || 0}{' '}
+                            unidades)
+                          </p>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-rose-500 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                      </button>
+                    </div>
+
+                    {/* Lista limpa por Especialidade em português simples */}
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-semibold text-slate-500">
+                        Ou escolha uma especialidade específica:
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {SPECIALTY_FILTER_ORDER.map((specKey) => {
+                          const count = specialtyCounts[specKey] || 0;
+                          if (count === 0) return null;
+                          const def = SPECIALTY_CATALOG[specKey];
+
+                          return (
+                            <button
+                              key={specKey}
+                              type="button"
+                              onClick={() => handleChooseSpecialty(specKey)}
+                              className="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-teal-400 hover:bg-teal-50/40 transition-all flex items-center justify-between gap-3 group"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="text-sm font-bold text-slate-900 leading-snug">
+                                  {def.filterLabel}
+                                </div>
+                                <div className="text-xs text-slate-500 leading-snug">
+                                  {count} {count === 1 ? 'unidade disponível' : 'unidades disponíveis'}
+                                </div>
+                              </div>
+                              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-teal-600 shrink-0" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ----------------------------------------------------------
+                    ETAPA 5 — RESULTADOS LIMPOS + DISTÂNCIA + ROTA DISCRETA
+                ---------------------------------------------------------- */}
+                {step === 5 && (
+                  <div className="space-y-6">
+                    {/* Cabeçalho resumido das escolhas feitas */}
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-slate-100">
                       <div className="space-y-2">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -1358,13 +1778,19 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                             <MapPin className="w-3 h-3 text-teal-600" />
                             <span>{locationLabel}</span>
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setStep(4)}
+                            className="px-2.5 py-1 rounded-full bg-slate-900 text-white font-semibold hover:bg-slate-700 transition-colors"
+                          >
+                            {activeSpecialtyLabel}
+                          </button>
                         </div>
 
                         <h2 className="text-xl sm:text-2xl font-bold font-display text-slate-900">
-                          Rede disponível para você
+                          Unidades encontradas para o seu plano
                         </h2>
                         <p className="text-sm text-slate-600 leading-relaxed">
-                          Encontramos{' '}
                           <strong className="text-slate-900">
                             {hospitalAndClinicUnits.length} hospital(is)/clínica(s)
                           </strong>
@@ -1386,220 +1812,116 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setStep(3)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:border-teal-400 text-xs font-semibold text-slate-700 hover:text-teal-800 transition-colors shrink-0 self-start"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        <span>Trocar cidade</span>
-                      </button>
-                    </div>
-
-                    {/* ESCOLHA CLARA: VER TUDO OU FILTRAR POR ESPECIALIDADE */}
-                    <div className="space-y-3.5">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        {/* Botão 1: VER TUDO */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedSpecialty('ALL');
-                            setShowSpecialtyPanel(false);
-                          }}
-                          className={`p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2 ${
-                            selectedSpecialty === 'ALL' && !showSpecialtyPanel
-                              ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                              : 'bg-white border-slate-200 text-slate-800 hover:border-slate-400'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <Layers className="w-4 h-4 shrink-0" />
-                            <div>
-                              <div className="text-sm font-bold leading-tight">Ver Tudo</div>
-                              <div
-                                className={`text-[11px] mt-0.5 ${
-                                  selectedSpecialty === 'ALL' && !showSpecialtyPanel
-                                    ? 'text-slate-300'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                Hospitais, emergências e exames
-                              </div>
-                            </div>
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-xs font-bold shrink-0 ${
-                              selectedSpecialty === 'ALL' && !showSpecialtyPanel
-                                ? 'bg-white/20 text-white'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {specialtyCounts.ALL || 0}
-                          </span>
-                        </button>
-
-                        {/* Botão 2: SOMENTE EMERGÊNCIAS */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedSpecialty('EMERGENCIAS');
-                            setShowSpecialtyPanel(false);
-                          }}
-                          className={`p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2 ${
-                            selectedSpecialty === 'EMERGENCIAS'
-                              ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                              : 'bg-rose-50/60 border-rose-200 text-rose-900 hover:bg-rose-50'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <Ambulance className="w-4 h-4 shrink-0" />
-                            <div>
-                              <div className="text-sm font-bold leading-tight">Pronto-Socorro</div>
-                              <div
-                                className={`text-[11px] mt-0.5 ${
-                                  selectedSpecialty === 'EMERGENCIAS'
-                                    ? 'text-rose-100'
-                                    : 'text-rose-700'
-                                }`}
-                              >
-                                Somente emergências
-                              </div>
-                            </div>
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-xs font-bold shrink-0 ${
-                              selectedSpecialty === 'EMERGENCIAS'
-                                ? 'bg-white/20 text-white'
-                                : 'bg-white text-rose-700'
-                            }`}
-                          >
-                            {specialtyCounts.EMERGENCIAS || 0}
-                          </span>
-                        </button>
-
-                        {/* Botão 3: FILTRAR POR ESPECIALIDADE */}
-                        <button
-                          type="button"
-                          onClick={() => setShowSpecialtyPanel((prev) => !prev)}
-                          className={`p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2 ${
-                            showSpecialtyPanel ||
-                            (selectedSpecialty !== 'ALL' && selectedSpecialty !== 'EMERGENCIAS')
-                              ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
-                              : 'bg-white border-slate-200 text-slate-800 hover:border-teal-400'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <Stethoscope className="w-4 h-4 shrink-0" />
-                            <div>
-                              <div className="text-sm font-bold leading-tight">Especialidade</div>
-                              <div
-                                className={`text-[11px] mt-0.5 ${
-                                  showSpecialtyPanel ||
-                                  (selectedSpecialty !== 'ALL' &&
-                                    selectedSpecialty !== 'EMERGENCIAS')
-                                    ? 'text-teal-100'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {selectedSpecialty !== 'ALL' && selectedSpecialty !== 'EMERGENCIAS'
-                                  ? SPECIALTY_CATALOG[selectedSpecialty].filterLabel
-                                  : 'Escolher tipo de atendimento'}
-                              </div>
-                            </div>
-                          </div>
-                          <ChevronRight
-                            className={`w-4 h-4 shrink-0 transition-transform ${
-                              showSpecialtyPanel ? 'rotate-90' : ''
-                            }`}
-                          />
-                        </button>
-                      </div>
-
-                      {/* Painel limpo de escolha de especialidade em linguagem simples */}
-                      {(showSpecialtyPanel ||
-                        (selectedSpecialty !== 'ALL' && selectedSpecialty !== 'EMERGENCIAS')) && (
-                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-700">
-                              Escolha uma especialidade ou tipo de exame:
-                            </span>
-                            {selectedSpecialty !== 'ALL' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedSpecialty('ALL');
-                                  setShowSpecialtyPanel(false);
-                                }}
-                                className="text-xs font-semibold text-teal-700 hover:underline"
-                              >
-                                Limpar e Ver Tudo
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap gap-2">
-                            {SPECIALTY_FILTER_ORDER.map((specKey) => {
-                              const count = specialtyCounts[specKey] || 0;
-                              const def = SPECIALTY_CATALOG[specKey];
-                              const active = selectedSpecialty === specKey;
-
-                              if (count === 0 && !active) return null;
-
-                              return (
-                                <button
-                                  key={specKey}
-                                  type="button"
-                                  onClick={() => setSelectedSpecialty(specKey)}
-                                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                                    active
-                                      ? def.isEmergency
-                                        ? 'bg-rose-600 border-rose-600 text-white'
-                                        : 'bg-teal-600 border-teal-600 text-white'
-                                      : 'bg-white border-slate-200 text-slate-700 hover:border-teal-400'
-                                  }`}
-                                >
-                                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                                  <span>{def.filterLabel}</span>
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-md text-[10px] ${
-                                      active
-                                        ? 'bg-white/20 text-white'
-                                        : 'bg-slate-100 text-slate-600'
-                                    }`}
-                                  >
-                                    {count}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Campo sutil de busca rápida dentro dos resultados */}
-                      <div className="relative">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                        <input
-                          type="text"
-                          value={unitSearchTerm}
-                          onChange={(e) => setUnitSearchTerm(e.target.value)}
-                          placeholder="Filtrar resultados por nome de hospital, clínica ou laboratório..."
-                          className="w-full pl-10 pr-9 py-2.5 text-sm bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                        />
-                        {unitSearchTerm && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {!userCoords && (
                           <button
                             type="button"
-                            onClick={() => setUnitSearchTerm('')}
-                            className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                            aria-label="Limpar filtro"
+                            onClick={() => handleDetectLocationGps(true)}
+                            disabled={isDetectingLocation}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-xs font-semibold text-teal-800 transition-colors disabled:opacity-60"
                           >
-                            <X className="w-4 h-4" />
+                            {isDetectingLocation ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Navigation className="w-3.5 h-3.5" />
+                            )}
+                            <span>Ver mais próxima (GPS)</span>
+                          </button>
+                        )}
+                        {selectedSpecialty !== 'ALL' && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSpecialty('ALL')}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700 transition-colors"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            <span>Ver tudo (ALL)</span>
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {/* Aviso de Urgência e Emergência Nacional quando aplicável */}
+                    {/* Nota explicativa de variação Q (ex.: P220Q) quando aplicável */}
+                    {selectedPlanVariantNote && (
+                      <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-teal-950 text-xs leading-relaxed">
+                        <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                        <span>{selectedPlanVariantNote}</span>
+                      </div>
+                    )}
+
+                    {/* Destaque da Unidade Mais Próxima (quando GPS ativo) */}
+                    {closestUnitInfo && (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+                        <div className="flex items-start gap-2.5">
+                          <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5">
+                            <div className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                              Unidade mais próxima de você ({formatDistanceKm(closestUnitInfo.distanceKm)})
+                            </div>
+                            <div className="text-sm font-bold text-slate-900">
+                              {closestUnitInfo.unit.name}
+                            </div>
+                          </div>
+                        </div>
+
+                        <a
+                          href={buildGoogleMapsRouteUrl(closestUnitInfo.unit, selectedCity)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shrink-0 self-start sm:self-center"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          <span>Ver rota</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
+
+                    {locationNotice && (
+                      <div
+                        className={`flex items-center justify-between gap-2 p-3 rounded-xl text-xs border ${
+                          locationNotice.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : locationNotice.type === 'warning'
+                            ? 'bg-amber-50 border-amber-200 text-amber-900'
+                            : 'bg-blue-50 border-blue-200 text-blue-900'
+                        }`}
+                      >
+                        <span>{locationNotice.text}</span>
+                        <button
+                          type="button"
+                          onClick={() => setLocationNotice(null)}
+                          className="opacity-70 hover:opacity-100 shrink-0"
+                          aria-label="Fechar aviso"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Busca rápida dentro dos resultados (suporta aliases como CHN) */}
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                      <input
+                        type="text"
+                        value={unitSearchTerm}
+                        onChange={(e) => setUnitSearchTerm(e.target.value)}
+                        placeholder="Filtrar resultados por nome ou sigla (ex.: CHN, Icaraí, Cardiologia, Lafe)..."
+                        className="w-full pl-10 pr-9 py-2.5 text-sm bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      />
+                      {unitSearchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => setUnitSearchTerm('')}
+                          className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
+                          aria-label="Limpar busca"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Aviso de Urgência e Emergência Nacional */}
                     {(regionGroup === 'outros_estados' || regionGroup === 'all') && (
                       <div className="flex items-start gap-3 p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 text-xs sm:text-sm leading-relaxed">
                         <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
@@ -1620,13 +1942,20 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           {hospitalAndClinicUnits.map((unit) => {
                             const services = getLaypersonServices(unit);
+                            const distKm = distanceByUnitId.get(unit.id);
+                            const isClosest = closestUnitInfo?.unit.id === unit.id;
+
                             return (
                               <article
                                 key={unit.id}
-                                className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-teal-300 transition-colors"
+                                className={`rounded-2xl border bg-white p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
+                                  isClosest
+                                    ? 'border-emerald-400 ring-1 ring-emerald-400/30'
+                                    : 'border-slate-200 hover:border-teal-300'
+                                }`}
                               >
                                 <div className="space-y-3">
-                                  <div className="flex flex-col gap-2">
+                                  <div className="space-y-2">
                                     <div className="flex items-start justify-between gap-2">
                                       <h4 className="text-base font-bold text-slate-900 leading-snug">
                                         {unit.name}
@@ -1640,6 +1969,19 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                           {unit.city} - {unit.state}
                                         </span>
                                       </span>
+
+                                      {isClosest && distKm !== undefined && (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold">
+                                          <Navigation className="w-3 h-3" />
+                                          <span>Mais próxima · {formatDistanceKm(distKm)}</span>
+                                        </span>
+                                      )}
+
+                                      {!isClosest && distKm !== undefined && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                                          <span>~{formatDistanceKm(distKm)}</span>
+                                        </span>
+                                      )}
 
                                       {unit.hasEmergency ? (
                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold">
@@ -1655,7 +1997,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                     </div>
                                   </div>
 
-                                  {/* Serviços em linguagem simples (sem siglas soltas e sem corte) */}
+                                  {/* Modalidades 100% traduzidas para leigos */}
                                   <div className="flex flex-wrap gap-1.5">
                                     {services.map((srv, idx) => (
                                       <span
@@ -1679,10 +2021,10 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                 </div>
 
                                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                                  <span className="text-[11px] font-medium text-slate-500">
-                                    Planos cobertos:
-                                  </span>
-                                  <div className="flex flex-wrap gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[11px] font-medium text-slate-500">
+                                      Planos:
+                                    </span>
                                     {unit.plans.map((planCode) => (
                                       <span
                                         key={planCode}
@@ -1696,6 +2038,17 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                       </span>
                                     ))}
                                   </div>
+
+                                  {/* Link discreto de rota no Google Maps */}
+                                  <a
+                                    href={buildGoogleMapsRouteUrl(unit, selectedCity)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900 hover:underline transition-colors"
+                                  >
+                                    <Navigation className="w-3 h-3" />
+                                    <span>Ver rota</span>
+                                  </a>
                                 </div>
                               </article>
                             );
@@ -1704,7 +2057,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                       </div>
                     )}
 
-                    {/* BLOCO 2: LABORATÓRIOS E EXAMES */}
+                    {/* BLOCO 2: LABORATÓRIOS E DIAGNÓSTICOS */}
                     {labUnits.length > 0 && (
                       <div className="space-y-3.5 pt-2">
                         <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
@@ -1716,46 +2069,68 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         </h3>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                          {labUnits.map((lab) => (
-                            <article
-                              key={lab.id}
-                              className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-3"
-                            >
-                              <div className="space-y-2">
-                                <h4 className="text-sm font-bold text-slate-900 leading-snug">
-                                  {lab.name}
-                                </h4>
-                                <p className="text-xs font-medium text-indigo-800 leading-snug">
-                                  Exames de Sangue, Imagem e Diagnósticos
-                                </p>
-                                <p className="text-xs text-slate-600 leading-relaxed">
-                                  <strong>Cidades:</strong> {lab.cities.join(', ')} ({lab.state})
-                                </p>
-                              </div>
-
-                              <div className="pt-2.5 border-t border-slate-200/70 space-y-2">
-                                {lab.note && (
-                                  <div className="text-[11px] font-medium text-slate-600 leading-snug">
-                                    {lab.note}
+                          {labUnits.map((lab) => {
+                            const distKm = distanceByUnitId.get(lab.id);
+                            return (
+                              <article
+                                key={lab.id}
+                                className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-3"
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <h4 className="text-sm font-bold text-slate-900 leading-snug">
+                                      {lab.name}
+                                    </h4>
+                                    {distKm !== undefined && (
+                                      <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 text-[10px] font-semibold shrink-0">
+                                        ~{formatDistanceKm(distKm)}
+                                      </span>
+                                    )}
                                   </div>
-                                )}
-                                <div className="flex flex-wrap gap-1">
-                                  {lab.plans.map((planCode) => (
-                                    <span
-                                      key={planCode}
-                                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                        planCode === selectedPlanId
-                                          ? 'bg-indigo-600 text-white'
-                                          : 'bg-slate-200/70 text-slate-700'
-                                      }`}
-                                    >
-                                      {planCode}
-                                    </span>
-                                  ))}
+                                  <p className="text-xs font-medium text-indigo-800 leading-snug">
+                                    Exames de Sangue, Imagem e Diagnósticos
+                                  </p>
+                                  <p className="text-xs text-slate-600 leading-relaxed">
+                                    <strong>Cidades:</strong> {lab.cities.join(', ')} ({lab.state})
+                                  </p>
                                 </div>
-                              </div>
-                            </article>
-                          ))}
+
+                                <div className="pt-2.5 border-t border-slate-200/70 space-y-2">
+                                  {lab.note && (
+                                    <div className="text-[11px] font-medium text-slate-600 leading-snug">
+                                      {lab.note}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex flex-wrap gap-1">
+                                      {lab.plans.map((planCode) => (
+                                        <span
+                                          key={planCode}
+                                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                            planCode === selectedPlanId
+                                              ? 'bg-indigo-600 text-white'
+                                              : 'bg-slate-200/70 text-slate-700'
+                                          }`}
+                                        >
+                                          {planCode}
+                                        </span>
+                                      ))}
+                                    </div>
+
+                                    <a
+                                      href={buildGoogleMapsRouteUrl(lab, selectedCity)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 hover:underline transition-colors"
+                                    >
+                                      <Navigation className="w-3 h-3" />
+                                      <span>Ver rota</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1767,20 +2142,19 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                           Nenhuma unidade encontrada para esse filtro
                         </h4>
                         <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                          Tente clicar em <strong>Ver Tudo</strong> ou escolher outra cidade ou
-                          plano.
+                          Tente clicar em <strong>Ver tudo (ALL)</strong> ou escolher outra cidade
+                          ou plano.
                         </p>
                         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => {
                               setSelectedSpecialty('ALL');
-                              setShowSpecialtyPanel(false);
                               setUnitSearchTerm('');
                             }}
                             className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition-colors"
                           >
-                            Ver Tudo nesta região
+                            Ver tudo (ALL) nesta região
                           </button>
                           <button
                             type="button"
@@ -1793,30 +2167,55 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                       </div>
                     )}
 
-                    {/* BLOCO 3: TRANSPARÊNCIA DOCUMENTAL (UNIDADES CITADAS NO PDF SEM MARCAÇÃO ATIVA NO RECORTE) */}
+                    {/* BLOCO 3: UNIDADES SEM "X" NAS COLUNAS EXIBIDAS DO PDF (AVISO TRANSPARENTE) */}
                     {unmarkedUnitsInRegion.length > 0 && (
-                      <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
-                        <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                      <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+                        <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-950">
                           <Info className="w-4 h-4 text-amber-600 shrink-0" />
                           <span>
-                            Outras unidades citadas no PDF no Rio de Janeiro (sem marcação ativa no
-                            recorte exibido)
+                            Unidades citadas no resumo/rodapé do PDF sem &ldquo;X&rdquo; marcado nas
+                            colunas exibidas
                           </span>
                         </div>
                         <p className="text-xs text-amber-900 leading-relaxed">
-                          Constam na relação da linha no documento oficial (
-                          {selectedOperator.documentReference}), sem marcação ativa nas colunas
-                          exibidas — confirme cobertura nos canais da {selectedOperator.name}:
+                          As unidades abaixo constam no documento oficial (
+                          {selectedOperator.documentReference}), mas sem marcação confirmada na
+                          coluna do plano no recorte exibido. Consulte diretamente a rede oficial da{' '}
+                          {selectedOperator.name} antes de se deslocar:
                         </p>
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {unmarkedUnitsInRegion.map((u) => (
-                            <span
-                              key={u.id}
-                              className="px-3 py-1 rounded-xl bg-white border border-amber-200 text-xs font-semibold text-amber-950"
-                            >
-                              {u.name} ({u.city} - {u.state})
-                            </span>
-                          ))}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {unmarkedUnitsInRegion.map((u) => {
+                            const summaryServices = getLaypersonServices(u);
+                            return (
+                              <div
+                                key={u.id}
+                                className="p-3 rounded-xl bg-white border border-amber-200/90 flex flex-col justify-between gap-2"
+                              >
+                                <div className="space-y-1">
+                                  <div className="text-xs font-bold text-amber-950">
+                                    {u.name} ({u.city} - {u.state})
+                                  </div>
+                                  <div className="text-[11px] text-amber-800 leading-snug">
+                                    {summaryServices.map((s) => s.label).join(' · ')}
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <span className="text-[10px] font-semibold text-amber-700">
+                                    Verificar cobertura oficial na operadora
+                                  </span>
+                                  <a
+                                    href={buildGoogleMapsRouteUrl(u, selectedCity)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline shrink-0"
+                                  >
+                                    <Navigation className="w-3 h-3" />
+                                    <span>Ver rota</span>
+                                  </a>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
