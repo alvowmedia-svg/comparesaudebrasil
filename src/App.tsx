@@ -22,6 +22,7 @@ import { PlanDetailsModal } from './components/PlanDetailsModal';
 import { ExportSummaryModal } from './components/ExportSummaryModal';
 import { AiHealthAdvisor } from './components/AiHealthAdvisor';
 import { HospitalNetworkExplorer } from './components/HospitalNetworkExplorer';
+import { RedeEspecialidadesSection } from './components/RedeEspecialidadesSection';
 import { RegulatorySection } from './components/RegulatorySection';
 import { FaqSection } from './components/FaqSection';
 import { Footer } from './components/Footer';
@@ -520,6 +521,12 @@ export default function App() {
               selectedHospitals={quoteInput.selectedHospitals || []}
               activeState={quoteInput.state}
               activeCity={quoteInput.city}
+            />
+
+            {/* Buscador Multioperadora de Rede, Emergências e Especialidades */}
+            <RedeEspecialidadesSection
+              initialCity={quoteInput.city}
+              initialState={quoteInput.state}
             />
 
             {/* Regulatory & ANS Directives Section */}
