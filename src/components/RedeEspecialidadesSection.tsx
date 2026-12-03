@@ -350,6 +350,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
 
   const sectionRef = useRef<HTMLElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const activeStepRef = useRef<HTMLDivElement | null>(null);
 
   const selectedOperator = useMemo(
     () =>
@@ -363,11 +364,23 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     [selectedOperator, selectedPlanId]
   );
 
-  const scrollToSectionTop = (focusLogin = false) => {
+  const scrollToSectionTop = (focusActive = false) => {
     setTimeout(() => {
       sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      if (focusLogin && emailInputRef.current) {
-        setTimeout(() => emailInputRef.current?.focus({ preventScroll: true }), 350);
+      if (focusActive) {
+        setTimeout(() => {
+          if (emailInputRef.current) {
+            emailInputRef.current.focus({ preventScroll: true });
+          } else if (activeStepRef.current) {
+            const firstFocusable =
+              activeStepRef.current.querySelector<HTMLElement>('input, button');
+            if (firstFocusable) {
+              firstFocusable.focus({ preventScroll: true });
+            } else {
+              activeStepRef.current.focus({ preventScroll: true });
+            }
+          }
+        }, 350);
       }
     }, 60);
   };
@@ -375,7 +388,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
   // Clique direto / hash #rede-especialidades ou evento customizado
   useEffect(() => {
     const handleFocusRede = () => {
-      scrollToSectionTop(!user);
+      scrollToSectionTop(true);
     };
 
     const handleHash = () => {
@@ -1346,7 +1359,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
               </div>
 
               {/* CONTEÚDO DA ETAPA ATIVA */}
-              <div className="p-6 sm:p-9">
+              <div ref={activeStepRef} tabIndex={-1} className="p-6 sm:p-9 outline-none">
                 {/* ----------------------------------------------------------
                     ETAPA 1 — OPERADORA
                 ---------------------------------------------------------- */}

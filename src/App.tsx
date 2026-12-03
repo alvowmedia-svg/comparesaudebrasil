@@ -249,18 +249,22 @@ export default function App() {
 
   // Quick jump helper for home page sections
   const scrollTo = (elementId: string) => {
+    const performScroll = () => {
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      if (elementId === 'rede-especialidades') {
+        window.dispatchEvent(new Event('open-rede-especialidades'));
+      }
+    };
+
     if (currentView !== 'home') {
       navigateToView('home');
-      setTimeout(() => {
-        const el = document.getElementById(elementId);
-        if (el) el.scrollIntoView({ behavior: 'smooth' });
-      }, 100);
+      setTimeout(performScroll, 120);
       return;
     }
-    const el = document.getElementById(elementId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
-    }
+    performScroll();
   };
 
   // Hospital filter toggle from explorer
@@ -328,7 +332,7 @@ export default function App() {
           {/* Hero Section */}
           <HeroSection
             onStartSimulation={() => scrollTo('simulador')}
-            onExploreHospitals={() => scrollTo('hospitais')}
+            onExploreHospitals={() => scrollTo('rede-especialidades')}
           />
 
           {/* Faixa Oficial de Operadoras Parceiras (5 Marcas Exclusivas) */}

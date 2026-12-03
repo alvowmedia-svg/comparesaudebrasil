@@ -16,19 +16,21 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateView,
 }) => {
   const handleNavClick = (sectionId: string) => {
+    const triggerSectionFocus = () => {
+      const el = document.getElementById(sectionId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (sectionId === 'rede-especialidades') {
+        window.dispatchEvent(new Event('open-rede-especialidades'));
+      }
+    };
+
     if (currentView !== 'home' && onNavigateView) {
       onNavigateView('home');
-      setTimeout(() => {
-        const el = document.getElementById(sectionId);
-        if (el) el.scrollIntoView({ behavior: 'smooth' });
-      }, 100);
+      setTimeout(triggerSectionFocus, 120);
       return;
     }
 
-    const el = document.getElementById(sectionId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
-    }
+    triggerSectionFocus();
   };
 
   const handleBlogClick = () => {
@@ -78,14 +80,14 @@ export const Header: React.FC<HeaderProps> = ({
               Planos
             </button>
             <button
-              onClick={() => handleNavClick('hospitais')}
+              onClick={() => handleNavClick('rede-especialidades')}
               className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
-                currentView === 'home' && activeSection === 'hospitais'
+                currentView === 'home' && activeSection === 'rede-especialidades'
                   ? 'bg-teal-50 text-teal-700 font-semibold'
                   : 'hover:text-teal-600 hover:bg-slate-50'
               }`}
             >
-              Hospitais
+              Descubra onde seu plano atende
             </button>
             <button
               onClick={() => handleNavClick('regras-ans')}
@@ -150,14 +152,14 @@ export const Header: React.FC<HeaderProps> = ({
               Planos
             </button>
             <button
-              onClick={() => handleNavClick('hospitais')}
+              onClick={() => handleNavClick('rede-especialidades')}
               className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-                currentView === 'home' && activeSection === 'hospitais'
+                currentView === 'home' && activeSection === 'rede-especialidades'
                   ? 'bg-teal-50 text-teal-700 font-semibold'
                   : 'hover:bg-slate-50 text-slate-600'
               }`}
             >
-              Hospitais
+              Descubra onde seu plano atende
             </button>
             <button
               onClick={() => handleNavClick('regras-ans')}

@@ -47,7 +47,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 onClick={onExploreHospitals}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-slate-200 bg-slate-800/80 hover:bg-slate-700 hover:text-white rounded-xl transition-colors border border-slate-700 min-h-[48px] active:scale-[0.99]"
               >
-                <span>Ver Hospitais Credenciados</span>
+                <span>Descubra onde seu plano atende</span>
               </button>
             </div>
 
