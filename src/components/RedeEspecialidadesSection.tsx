@@ -36,6 +36,7 @@ import {
   formatDistanceKm,
   GeoCoords,
   getCitiesForRegionGroup,
+  getUnitSpecialtiesForPlan,
   NETWORK_OPERATORS_DATA,
   NetworkUnit,
   normalizeText,
@@ -44,6 +45,7 @@ import {
   SPECIALTY_CATALOG,
   SPECIALTY_FILTER_ORDER,
   SpecialtyKey,
+  unitHasEmergencyForPlan,
 } from '../data/redeReferenciadaData';
 
 interface RedeEspecialidadesSectionProps {
@@ -364,6 +366,17 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     [selectedOperator, selectedPlanId]
   );
 
+  const planCodeById = useMemo(() => {
+    const map = new Map<string, string>();
+    selectedOperator.plans.forEach((p) => map.set(p.id, p.code));
+    return map;
+  }, [selectedOperator]);
+
+  const operatorHasOtherStates = useMemo(
+    () => selectedOperator.units.some((u) => u.regionGroups.includes('outros_estados')),
+    [selectedOperator]
+  );
+
   const scrollToSectionTop = (focusActive = false) => {
     setTimeout(() => {
       sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -493,14 +506,18 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
         city: 'all',
         keywords: 'demais cidades rj interior baixada serrana lagos estado rio de janeiro',
       },
-      {
-        id: 'group-outros-estados',
-        label: 'Outros Estados (Brasil)',
-        subtitle: 'Urgência/Emergência Nacional + hospitais de referência fora do RJ',
-        regionGroup: 'outros_estados',
-        city: 'all',
-        keywords: 'outros estados brasil nacional viagem emergencia',
-      },
+      ...(operatorHasOtherStates
+        ? [
+            {
+              id: 'group-outros-estados',
+              label: 'Outros Estados (Brasil)',
+              subtitle: 'Urgência/Emergência Nacional + hospitais de referência fora do RJ',
+              regionGroup: 'outros_estados' as const,
+              city: 'all',
+              keywords: 'outros estados brasil nacional viagem emergencia',
+            },
+          ]
+        : []),
       {
         id: 'group-all',
         label: 'Todas as Regiões do Documento',
@@ -538,7 +555,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
     }
 
     return options;
-  }, [selectedOperator]);
+  }, [selectedOperator, operatorHasOtherStates]);
 
   // Sugestões de plano filtradas (reconhecendo P220Q, P220 EMP Q etc.)
   const matchedPlans = useMemo(() => {
@@ -976,14 +993,17 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
   const specialtyCounts = useMemo(() => {
     const counts: Record<string, number> = {
       ALL: unitsInRegionAndPlan.length,
-      EMERGENCIAS: unitsInRegionAndPlan.filter((u) => u.hasEmergency).length,
+      EMERGENCIAS: unitsInRegionAndPlan.filter((u) => unitHasEmergencyForPlan(u, selectedPlanId))
+        .length,
     };
 
     for (const key of SPECIALTY_FILTER_ORDER) {
-      counts[key] = unitsInRegionAndPlan.filter((u) => u.specialties.includes(key)).length;
+      counts[key] = unitsInRegionAndPlan.filter((u) =>
+        getUnitSpecialtiesForPlan(u, selectedPlanId).includes(key)
+      ).length;
     }
     return counts;
-  }, [unitsInRegionAndPlan]);
+  }, [unitsInRegionAndPlan, selectedPlanId]);
 
   // Calcula distâncias via Haversine quando GPS está ativo
   const distanceByUnitId = useMemo(() => {
@@ -1000,10 +1020,13 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
 
   const filteredUnits = useMemo(() => {
     const list = unitsInRegionAndPlan.filter((unit) => {
+      const unitSpecs = getUnitSpecialtiesForPlan(unit, selectedPlanId);
+      const hasEmerg = unitHasEmergencyForPlan(unit, selectedPlanId);
+
       if (selectedSpecialty === 'EMERGENCIAS') {
-        if (!unit.hasEmergency) return false;
+        if (!hasEmerg) return false;
       } else if (selectedSpecialty !== 'ALL') {
-        if (!unit.specialties.includes(selectedSpecialty)) return false;
+        if (!unitSpecs.includes(selectedSpecialty)) return false;
       }
 
       if (unitSearchTerm.trim() && !unitMatchesQuery(unit, unitSearchTerm)) {
@@ -1029,13 +1052,17 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
       if (a.category === 'laboratorio' && b.category === 'laboratorio') {
         return a.name.localeCompare(b.name, 'pt-BR');
       }
-      if (a.hasEmergency !== b.hasEmergency) return a.hasEmergency ? -1 : 1;
-      if (b.specialties.length !== a.specialties.length) {
-        return b.specialties.length - a.specialties.length;
+      const emergA = unitHasEmergencyForPlan(a, selectedPlanId);
+      const emergB = unitHasEmergencyForPlan(b, selectedPlanId);
+      if (emergA !== emergB) return emergA ? -1 : 1;
+      const lenA = getUnitSpecialtiesForPlan(a, selectedPlanId).length;
+      const lenB = getUnitSpecialtiesForPlan(b, selectedPlanId).length;
+      if (lenB !== lenA) {
+        return lenB - lenA;
       }
       return a.name.localeCompare(b.name, 'pt-BR');
     });
-  }, [unitsInRegionAndPlan, selectedSpecialty, unitSearchTerm, distanceByUnitId]);
+  }, [unitsInRegionAndPlan, selectedPlanId, selectedSpecialty, unitSearchTerm, distanceByUnitId]);
 
   const hospitalAndClinicUnits = useMemo(
     () => filteredUnits.filter((u) => u.category !== 'laboratorio'),
@@ -1048,8 +1075,8 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
   );
 
   const emergencyUnitsCount = useMemo(
-    () => hospitalAndClinicUnits.filter((u) => u.hasEmergency).length,
-    [hospitalAndClinicUnits]
+    () => hospitalAndClinicUnits.filter((u) => unitHasEmergencyForPlan(u, selectedPlanId)).length,
+    [hospitalAndClinicUnits, selectedPlanId]
   );
 
   // Identifica a unidade mais próxima entre os resultados (priorizando hospitais/clínicas ou labs se só houver labs)
@@ -1075,7 +1102,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
   const getLaypersonServices = (
     unit: NetworkUnit
   ): Array<{ label: string; isEmergency: boolean }> => {
-    if (unit.explicitServices && unit.explicitServices.length > 0) {
+    if (unit.explicitServices && unit.explicitServices.length > 0 && !unit.planSpecialties) {
       return unit.explicitServices.map((label) => ({
         label,
         isEmergency:
@@ -1083,7 +1110,8 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
           normalizeText(label).includes('emergencia'),
       }));
     }
-    return unit.specialties.map((key) => ({
+    const specs = getUnitSpecialtiesForPlan(unit, selectedPlanId);
+    return specs.map((key) => ({
       label: SPECIALTY_CATALOG[key].fullLabel,
       isEmergency: SPECIALTY_CATALOG[key].isEmergency,
     }));
@@ -1436,19 +1464,35 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         Qual é o seu plano?
                       </h2>
                       <p className="text-sm text-slate-600 leading-relaxed">
-                        Selecione abaixo ou digite o nome do seu plano (ex.:{' '}
-                        <strong>P220Q</strong>, <strong>P220 EMP</strong>, <strong>P320</strong>).
+                        {selectedOperator.id === 'bradesco_saude' ? (
+                          <>
+                            Selecione seu plano e acomodação abaixo ou digite para filtrar (ex.:{' '}
+                            <strong>Efetivo</strong>, <strong>Flex</strong>,{' '}
+                            <strong>Ideal</strong>, <strong>Nacional II</strong>,{' '}
+                            <strong>Nacional III</strong>, <strong>Premium</strong>).
+                          </>
+                        ) : (
+                          <>
+                            Selecione abaixo ou digite o nome do seu plano (ex.:{' '}
+                            <strong>P220Q</strong>, <strong>P220 EMP</strong>,{' '}
+                            <strong>P320</strong>).
+                          </>
+                        )}
                       </p>
                     </div>
 
-                    {/* Campo opcional para digitar variação como P220Q */}
+                    {/* Campo opcional para digitar variação do plano */}
                     <div className="relative">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                       <input
                         type="text"
                         value={planSearchInput}
                         onChange={(e) => setPlanSearchInput(e.target.value)}
-                        placeholder="Digite seu plano se preferir (ex.: P220Q, P220 EMP Q, P420...)"
+                        placeholder={
+                          selectedOperator.id === 'bradesco_saude'
+                            ? 'Filtrar plano (ex.: Efetivo Quarto, Flex Enfermaria, Nacional III, Premium...)'
+                            : 'Digite seu plano se preferir (ex.: P220Q, P220 EMP Q, P420...)'
+                        }
                         className="w-full pl-10 pr-9 py-3 text-sm bg-white border border-slate-300 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
                       />
                       {planSearchInput && (
@@ -1507,12 +1551,22 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                     {!typedQVariation && (
                       <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-600 text-xs leading-relaxed">
                         <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>Tem plano com a letra &ldquo;Q&rdquo; (como P220Q)?</strong> A
-                          letra <strong>Q</strong> significa <strong>Quarto Privativo (Apartamento)</strong>{' '}
-                          em vez de Enfermaria — basta escolher a linha correspondente acima (ex.:{' '}
-                          <strong>P220 / P220 EMP</strong>).
-                        </span>
+                        {selectedOperator.id === 'bradesco_saude' ? (
+                          <span>
+                            <strong>Entenda a acomodação:</strong> <strong>Enfermaria (Enf)</strong>{' '}
+                            indica quarto coletivo conforme contrato;{' '}
+                            <strong>Quarto (Qto / Q)</strong> indica quarto privativo (apartamento)
+                            conforme contrato.
+                          </span>
+                        ) : (
+                          <span>
+                            <strong>Tem plano com a letra &ldquo;Q&rdquo; (como P220Q)?</strong> A
+                            letra <strong>Q</strong> significa{' '}
+                            <strong>Quarto Privativo (Apartamento)</strong> em vez de Enfermaria —
+                            basta escolher a linha correspondente acima (ex.:{' '}
+                            <strong>P220 / P220 EMP</strong>).
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1934,8 +1988,17 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                       )}
                     </div>
 
+                    {/* Aviso oficial transparente da operadora (ex.: Bradesco Saúde - Busca de referenciados) */}
+                    {selectedOperator.officialVerificationNotice && (
+                      <div className="flex items-start gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-slate-700 text-xs leading-relaxed">
+                        <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                        <span>{selectedOperator.officialVerificationNotice}</span>
+                      </div>
+                    )}
+
                     {/* Aviso de Urgência e Emergência Nacional */}
-                    {(regionGroup === 'outros_estados' || regionGroup === 'all') && (
+                    {(regionGroup === 'outros_estados' ||
+                      (regionGroup === 'all' && operatorHasOtherStates)) && (
                       <div className="flex items-start gap-3 p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 text-xs sm:text-sm leading-relaxed">
                         <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                         <span>{selectedOperator.nationalEmergencyNotice}</span>
@@ -1955,6 +2018,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           {hospitalAndClinicUnits.map((unit) => {
                             const services = getLaypersonServices(unit);
+                            const hasEmergForPlan = unitHasEmergencyForPlan(unit, selectedPlanId);
                             const distKm = distanceByUnitId.get(unit.id);
                             const isClosest = closestUnitInfo?.unit.id === unit.id;
 
@@ -1996,7 +2060,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                         </span>
                                       )}
 
-                                      {unit.hasEmergency ? (
+                                      {hasEmergForPlan ? (
                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold">
                                           <Ambulance className="w-3 h-3" />
                                           <span>Pronto-Socorro / Emergência</span>
@@ -2027,7 +2091,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                   </div>
 
                                   {unit.note && (
-                                    <p className="text-xs text-slate-500 leading-relaxed">
+                                    <p className="text-xs text-amber-800 bg-amber-50/70 border border-amber-200/80 rounded-xl px-3 py-2 leading-relaxed">
                                       {unit.note}
                                     </p>
                                   )}
@@ -2047,7 +2111,7 @@ export const RedeEspecialidadesSection: React.FC<RedeEspecialidadesSectionProps>
                                             : 'bg-slate-100 text-slate-600'
                                         }`}
                                       >
-                                        {planCode}
+                                        {planCodeById.get(planCode) || planCode}
                                       </span>
                                     ))}
                                   </div>

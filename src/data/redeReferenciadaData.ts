@@ -8,7 +8,10 @@
  * Para adicionar novas operadoras no futuro, basta incluir um novo objeto em NETWORK_OPERATORS_DATA.
  */
 
+import { BRADESCO_SAUDE_DATASET } from './bradescoRedeData';
+
 export type SpecialtyKey =
+  | 'H'
   | 'HG'
   | 'MAT'
   | 'PS'
@@ -22,6 +25,8 @@ export type SpecialtyKey =
   | 'H_PED'
   | 'H_ONCO'
   | 'PSIQUIATRIA'
+  | 'AMB'
+  | 'HDIA'
   | 'LABORATORIO';
 
 export type RegionGroupKey =
@@ -46,6 +51,13 @@ export interface SpecialtyDefinition {
 }
 
 export const SPECIALTY_CATALOG: Record<SpecialtyKey, SpecialtyDefinition> = {
+  H: {
+    key: 'H',
+    fullLabel: 'Hospital (internação, cirurgias e estrutura hospitalar)',
+    filterLabel: 'Hospital (Internação e Cirurgias)',
+    isEmergency: false,
+    laypersonHelp: 'Internação, cirurgias e estrutura hospitalar completa.',
+  },
   HG: {
     key: 'HG',
     fullLabel: 'Internação eletiva e de urgência / Hospital Geral',
@@ -62,8 +74,8 @@ export const SPECIALTY_CATALOG: Record<SpecialtyKey, SpecialtyDefinition> = {
   },
   PS: {
     key: 'PS',
-    fullLabel: 'Pronto-Socorro Geral (emergência/urgência)',
-    filterLabel: 'Pronto-Socorro Geral (Emergência)',
+    fullLabel: 'Pronto-Socorro / Emergência (atendimento de urgência e emergência)',
+    filterLabel: 'Pronto-Socorro / Emergência',
     isEmergency: true,
     laypersonHelp: 'Atendimento imediato de urgência e emergência médica.',
   },
@@ -137,6 +149,20 @@ export const SPECIALTY_CATALOG: Record<SpecialtyKey, SpecialtyDefinition> = {
     isEmergency: false,
     laypersonHelp: 'Atendimento especializado em saúde mental e psiquiatria.',
   },
+  AMB: {
+    key: 'AMB',
+    fullLabel: 'Ambulatório (consultas, exames e atendimentos sem internação)',
+    filterLabel: 'Ambulatório (Consultas e Exames)',
+    isEmergency: false,
+    laypersonHelp: 'Consultas médicas, exames e atendimentos sem necessidade de internação.',
+  },
+  HDIA: {
+    key: 'HDIA',
+    fullLabel: 'Hospital Dia (procedimentos e tratamentos no mesmo dia, sem pernoite)',
+    filterLabel: 'Hospital Dia (Sem Pernoite)',
+    isEmergency: false,
+    laypersonHelp: 'Procedimentos cirúrgicos ou tratamentos concluídos no mesmo dia, sem pernoite.',
+  },
   LABORATORIO: {
     key: 'LABORATORIO',
     fullLabel: 'Exames de Sangue, Imagem e Diagnósticos',
@@ -147,10 +173,14 @@ export const SPECIALTY_CATALOG: Record<SpecialtyKey, SpecialtyDefinition> = {
 };
 
 export const SPECIALTY_FILTER_ORDER: SpecialtyKey[] = [
+  'H',
   'HG',
+  'PS',
   'PS_AD',
   'PS_PED',
   'MAT',
+  'AMB',
+  'HDIA',
   'PS_CARDIO',
   'PS_ORTO',
   'PS_GIN',
@@ -159,7 +189,6 @@ export const SPECIALTY_FILTER_ORDER: SpecialtyKey[] = [
   'H_PED',
   'PSIQUIATRIA',
   'H_ONCO',
-  'PS',
   'LABORATORIO',
 ];
 
@@ -202,6 +231,8 @@ export interface NetworkUnit {
   category: UnitCategory;
   /** Chaves padronizadas para filtro */
   specialties: SpecialtyKey[];
+  /** Modalidades específicas por plano quando uma operadora varia a cobertura por plano/acomodação (ex.: Bradesco Saúde) */
+  planSpecialties?: Record<string, SpecialtyKey[]>;
   /** Rótulos exatos traduzidos para leigo quando a unidade tem nuances específicas no PDF */
   explicitServices?: string[];
   /** Indica se a unidade possui Pronto-Socorro / Emergência */
@@ -224,6 +255,8 @@ export interface OperatorNetworkDataset {
   status: 'active' | 'coming_soon';
   brandColor: string;
   nationalEmergencyNotice: string;
+  /** Aviso oficial transparente exibido nos resultados desta operadora (ex.: consulta de especialidades detalhadas) */
+  officialVerificationNotice?: string;
   plans: NetworkPlanOption[];
   units: NetworkUnit[];
 }
@@ -2073,7 +2106,28 @@ export const NETWORK_OPERATORS_DATA: OperatorNetworkDataset[] = [
     ],
     units: PORTO_SAUDE_UNITS,
   },
+  BRADESCO_SAUDE_DATASET,
 ];
+
+/**
+ * Retorna as modalidades/especialidades exatas cobertas por uma unidade para o plano selecionado.
+ */
+export function getUnitSpecialtiesForPlan(unit: NetworkUnit, planId: string): SpecialtyKey[] {
+  if (unit.planSpecialties && unit.planSpecialties[planId]) {
+    return unit.planSpecialties[planId];
+  }
+  return unit.specialties;
+}
+
+/**
+ * Retorna se a unidade oferece Pronto-Socorro / Emergência especificamente no plano selecionado.
+ */
+export function unitHasEmergencyForPlan(unit: NetworkUnit, planId: string): boolean {
+  if (unit.planSpecialties && unit.planSpecialties[planId]) {
+    return unit.planSpecialties[planId].some((k) => SPECIALTY_CATALOG[k].isEmergency);
+  }
+  return unit.hasEmergency;
+}
 
 /**
  * Helper para extrair lista ordenada de cidades cobertas em um grupo regional de uma operadora.
